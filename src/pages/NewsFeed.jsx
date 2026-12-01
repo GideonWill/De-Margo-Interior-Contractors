@@ -5,6 +5,36 @@ import { Link, useLocation } from 'react-router-dom'
 
 export const NEWS_ARTICLES = [
   {
+    id: 'ghana-industry-ceo-award-2026',
+    slug: 'demargo-ceo-named-respected-ceo-interior-design-9th-ghana-industry-ceo-awards',
+    title: 'DeMargo CEO Named Respected CEO in Interior Design at 9th Ghana Industry CEO Awards',
+    category: 'Awards & Recognition',
+    date: 'November 26, 2026',
+    publishedDate: '2026-11-26',
+    readTime: '3 min read',
+    author: 'Demargo Editorial',
+    image: '/assets/award-hero-ceo-interior-designer-of-the-year.jpg',
+    secondaryImage: '/assets/award-hero-ceo-citation-plaque.jpg',
+    gallery: [
+      '/assets/award-hero-ceo-interior-designer-of-the-year.jpg',
+      '/assets/award-hero-ceo-citation-plaque.jpg',
+      '/assets/award-hero-ceo-team-celebration.jpg'
+    ],
+    featured: true,
+    excerpt: 'The Chief Executive Officer of DeMargo Interior Contractors, Mr. Jeffery Appenteng, has been honoured as Ghana’s Respected CEO in Interior Design at the 9th Ghana Industry CEO Awards.',
+    summary: 'Held at The Palms by Eagle Hotel, the 9th Ghana Industry CEO Awards honoured Mr. Jeffery Appenteng for his leadership and contributions to Ghana’s interior design industry.',
+    citationNote: "9th Edition Ghana Industry CEO Awards 2026 — Presented to Mr. Jeffery Ofosuhene Apenteng, Chief Executive Officer, DeMargo Interior Contractors (Ghana's Most Respected CEO — Interior Design).",
+    body: [
+      'The Chief Executive Officer of DeMargo Interior Contractors, Mr. Jeffery Appenteng, has been honoured as Ghana’s Respected CEO in Interior Design at the 9th Ghana Industry CEO Awards.',
+      'The prestigious awards ceremony, held at the plush The Palms by Eagle Hotel, recognised Mr. Appenteng for his leadership and contributions to Ghana’s interior design industry.',
+      'DeMargo Interior Contractors is Ghana’s leading providers of curtains and blinds, as well as smart home décor solutions, delivering quality and innovative interior solutions to residential and commercial clients.',
+      'The Ghana Industry CEO Awards seek to recognise and celebrate the contributions of business leaders, industry captains, and entrepreneurs whose leadership, innovation, and commitment to excellence are creating opportunities, driving economic growth, and shaping industries across the country.',
+      'The ceremony was attended by distinguished dignitaries, including Ambassadors, Ghana’s representative to the Republic of Botswana, traditional authorities, captains of industry, and members of the business community.',
+      "This recognition marks a significant milestone for Mr. Appenteng and DeMargo Interior Contractors, reinforcing the company's commitment to excellence, innovation, and the continuous advancement of Ghana's interior design industry."
+    ],
+    tags: ['Ghana Industry CEO Awards', 'Respected CEO', 'Interior Design', 'Mr. Jeffery Appenteng', 'Awards']
+  },
+  {
     id: 'award-winning-interior-design-2026',
     slug: 'demargo-crowned-interior-design-company-2026',
     title: 'Demargo Interior Contractors Crowned Interior Design Company of the Year 2026',
@@ -15,7 +45,7 @@ export const NEWS_ARTICLES = [
     author: 'Demargo Editorial',
     image: '/assets/Award%20Winning%20Interior%20Design%202026.png',
     secondaryImage: '/assets/AwardWinning%20Interior%20Design%20Trophy.png',
-    featured: true,
+    featured: false,
     excerpt: 'Demargo has been officially recognized at the prestigious Ghana Business Standard Awards for pioneering excellence in bespoke curtain styling, automated shading, and luxury residential interior transformations.',
     summary: 'A momentous milestone celebrating 8+ years of craft, innovation, and client satisfaction across residential and commercial developments in Ghana.',
     citationNote: 'Ghana Business Standard Awards 2026. Conferred upon Demargo Interior Contractors for pioneering industry standards in bespoke curtain drapery and architectural aesthetics.',
@@ -194,15 +224,17 @@ export default function NewsFeed() {
   const [activeArticle, setActiveArticle] = useState(null)
   const location = useLocation()
 
-  // Auto-open article if navigated from teaser or direct link
+  // Auto-open article if navigated from teaser, carousel, or direct link
   useEffect(() => {
-    if (location.state?.articleId) {
-      const match = NEWS_ARTICLES.find(a => a.id === location.state.articleId)
+    const params = new URLSearchParams(location.search)
+    const targetId = location.state?.articleId || params.get('article')
+    if (targetId) {
+      const match = NEWS_ARTICLES.find(a => a.id === targetId || a.slug === targetId)
       if (match) {
         setActiveArticle(match)
       }
     }
-  }, [location.state])
+  }, [location.state, location.search])
 
   // Prevent background scroll and allow native smooth scrolling inside the modal
   useEffect(() => {
@@ -563,6 +595,27 @@ export default function NewsFeed() {
                     </p>
                   ))}
                 </div>
+
+                {/* Award / Event Photo Gallery if present */}
+                {activeArticle.gallery?.length > 0 && (
+                  <div className="space-y-3 pt-2">
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Award Highlights & Gallery
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      {activeArticle.gallery.map((imgSrc, idx) => (
+                        <div key={imgSrc} className="bg-slate-950 border border-slate-200 overflow-hidden aspect-[4/3]">
+                          <img
+                            src={imgSrc}
+                            alt={`${activeArticle.title} - photo ${idx + 1}`}
+                            className="w-full h-full object-cover"
+                            loading="lazy"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Tags */}
                 <div className="pt-4 border-t border-slate-200 flex flex-wrap items-center gap-2">

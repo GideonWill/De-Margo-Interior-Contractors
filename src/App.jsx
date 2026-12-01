@@ -7,7 +7,7 @@ import { Helmet } from 'react-helmet'
 import ProjectTracker from './pages/ProjectTracker'
 import AdminPanel from './pages/AdminPanel'
 import FabricCollection from './pages/FabricCollection'
-import NewsFeed, { NEWS_ARTICLES } from './pages/NewsFeed'
+import NewsFeed from './pages/NewsFeed'
 
 function Seo({ title, description, image, type }) {
   const loc = window.location.pathname
@@ -201,6 +201,7 @@ function Navbar() {
 const AWARD_HERO_SLIDES = [
   {
     id: 1,
+    articleId: 'award-winning-interior-design-2026',
     src: '/assets/award-hero-company-of-the-year-2026.jpg',
     alt: 'Award Winning Company - Outstanding Interior Company of the Year 2026 - Ghana Business Standard Awards',
     caption: 'Outstanding Interior Company of the Year 2026 • Ghana Business Standard Awards',
@@ -208,6 +209,7 @@ const AWARD_HERO_SLIDES = [
   },
   {
     id: 2,
+    articleId: 'ghana-industry-ceo-award-2026',
     src: '/assets/award-hero-ceo-interior-designer-of-the-year.jpg',
     alt: "Ghana's Most Respected CEO - Interior Designer of the Year 2026 - Mr. Jeffery Ofosuhene Apenteng",
     caption: "Ghana's Most Respected CEO - Interior Designer of the Year • 9th Ghana Industry CEO Awards",
@@ -215,6 +217,7 @@ const AWARD_HERO_SLIDES = [
   },
   {
     id: 3,
+    articleId: 'ghana-industry-ceo-award-2026',
     src: '/assets/award-hero-ceo-citation-plaque.jpg',
     alt: 'Citation of Excellence - Mr. Jeffery Ofosuhene Apenteng - Ghana Industry 9th CEO Awards',
     caption: 'Official Citation of Excellence • 9th Edition Ghana Industry CEO Awards 2026',
@@ -222,6 +225,7 @@ const AWARD_HERO_SLIDES = [
   },
   {
     id: 4,
+    articleId: 'ghana-industry-ceo-award-2026',
     src: '/assets/award-hero-ceo-team-celebration.jpg',
     alt: 'De Margo Interior Contractors Executive Leadership & Team at the Ghana Industry CEO Awards',
     caption: 'De Margo Team Celebrating National Recognition at the CEO Awards Gala 2026',
@@ -285,12 +289,24 @@ function AwardHeroCarousel() {
             />
 
             {/* Main Foreground Image (Fully uncropped, 100% visible, sharp) */}
-            <img
-              src={slide.src}
-              alt={slide.alt}
-              className="relative z-10 w-full h-full object-contain drop-shadow-[0_20px_50px_rgba(0,0,0,0.9)]"
-              loading="eager"
-            />
+            <Link
+              to={`/news?article=${slide.articleId}`}
+              state={{ articleId: slide.articleId }}
+              aria-label={`Read award story: ${slide.caption}`}
+              title="Click to read full award story in News & Happenings"
+              className="relative z-10 w-full h-full flex items-center justify-center cursor-pointer group"
+            >
+              <img
+                src={slide.src}
+                alt={slide.alt}
+                className="w-full h-full object-contain drop-shadow-[0_20px_50px_rgba(0,0,0,0.9)] transition-transform duration-500 group-hover:scale-[1.01]"
+                loading="eager"
+              />
+              <span className="absolute top-4 sm:top-6 left-4 sm:left-6 z-20 px-3 py-1 bg-black/60 group-hover:bg-demargo-orange text-white/90 group-hover:text-black backdrop-blur-md border border-white/15 group-hover:border-demargo-orange text-[11px] sm:text-xs font-bold rounded-full shadow-lg transition-colors duration-300 flex items-center gap-1.5">
+                <span>{slide.tag}</span>
+                <span aria-hidden="true">→</span>
+              </span>
+            </Link>
           </motion.div>
         </AnimatePresence>
 
@@ -687,89 +703,13 @@ function Home() {
         </div>
       </motion.section>
 
-      {/* LATEST NEWS & HAPPENINGS PREVIEW */}
-      <motion.section
-        initial={{ opacity: 0, y: 40 }}
-        whileInView={{ opacity: 1, y: 0 }}
-        viewport={{ once: true, margin: "-80px" }}
-        transition={{ duration: 0.8, ease: "easeOut" }}
-        className="max-w-6xl mx-auto px-4 py-16"
-      >
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
-          <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 bg-white border border-slate-200 text-[10px] uppercase tracking-widest text-demargo-orange font-bold shadow-xs">
-              <span>●</span> Demargo Journal & Newsroom
-            </div>
-            <h2 className="text-3xl md:text-5xl font-extrabold mt-3">
-              <span className="text-demargo-orange">Latest News</span> <span className="text-black">& Happenings</span>
-            </h2>
-            <p className="text-slate-600 mt-2 text-sm max-w-xl">
-              From winning Interior Design Company of the Year 2026 to our latest luxury drapery projects and design guides.
-            </p>
-          </div>
-          <Link
-            to="/news"
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-black hover:bg-slate-900 text-demargo-orange font-bold text-xs uppercase tracking-wider transition shadow-sm w-fit"
-          >
-            <span>Explore All News</span>
-            <span>→</span>
-          </Link>
-        </div>
-
-        <div className="grid md:grid-cols-3 gap-6">
-          {NEWS_ARTICLES.slice(0, 3).map((item) => (
-            <article
-              key={item.id}
-              className="bg-white border border-slate-200 hover:border-black flex flex-col justify-between transition-all duration-300 shadow-xs hover:shadow-lg group"
-            >
-              <div>
-                <div className="relative aspect-[16/10] overflow-hidden bg-slate-100">
-                  <img
-                    src={item.image}
-                    alt={item.title}
-                    className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                    loading="lazy"
-                  />
-                  <div className="absolute top-3 left-3 bg-black/90 text-white font-bold text-[9px] uppercase tracking-wider px-2 py-0.5">
-                    {item.category}
-                  </div>
-                </div>
-                <div className="p-5 space-y-2">
-                  <div className="flex items-center justify-between text-[11px] text-slate-500">
-                    <span>{item.date}</span>
-                    <span>{item.readTime}</span>
-                  </div>
-                  <h3 className="font-extrabold text-base text-slate-900 group-hover:text-demargo-orange transition line-clamp-2">
-                    {item.title}
-                  </h3>
-                  <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
-                    {item.excerpt}
-                  </p>
-                </div>
-              </div>
-              <div className="p-5 pt-0 border-t border-slate-100 flex items-center justify-between">
-                <Link
-                  to="/news"
-                  state={{ articleId: item.id }}
-                  className="text-xs font-bold text-black hover:text-demargo-orange flex items-center gap-1 transition"
-                >
-                  <span>Read Article</span>
-                  <span className="text-sm font-black text-demargo-orange">›</span>
-                </Link>
-                <span className="text-[10px] text-slate-400 font-semibold">{item.author}</span>
-              </div>
-            </article>
-          ))}
-        </div>
-      </motion.section>
-
       {/* CTA */}
       <motion.section
         initial={{ opacity: 0, y: 50 }}
         whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true, margin: "-100px" }}
         transition={{ duration: 0.8, ease: "easeOut" }}
-        className="max-w-6xl mx-auto px-4 pb-16"
+        className="max-w-6xl mx-auto px-4 py-16"
       >
         <div className="cta-card">
           <div>
