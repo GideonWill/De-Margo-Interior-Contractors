@@ -1150,6 +1150,20 @@ function Awards() {
       <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
         {[
           {
+            title: "Ghana's Most Respected CEO – Interior Design",
+            organization: "9th Ghana Industry CEO Awards",
+            year: "Nov 26, 2026",
+            description: "The Chief Executive Officer of DeMargo Interior Contractors, Mr. Jeffery Appenteng, was honoured as Ghana's Respected CEO in Interior Design at The Palms by Eagle Hotel for his leadership, innovation, and contributions to Ghana's interior design industry.",
+            category: "CEO Industry Leadership",
+            logo: "/assets/award-hero-ceo-citation-plaque.jpg",
+            awardImage: "/assets/award-hero-ceo-interior-designer-of-the-year.jpg",
+            extraImages: [
+              "/assets/award-hero-ceo-citation-plaque.jpg",
+              "/assets/award-hero-ceo-team-celebration.jpg"
+            ],
+            articleId: "ghana-industry-ceo-award-2026"
+          },
+          {
             title: "Outstanding Interior Design Company of the Year",
             organization: "Ghana Business Standard Awards",
             year: "2026",
@@ -1157,7 +1171,8 @@ function Awards() {
             category: "National Industry Leadership",
             logo: "/assets/AwardWinning%20Interior%20Design%20Trophy.png",
             awardImage: "/assets/AwardWinning%20Interior%20Design%20Trophy.png",
-            extraImages: []
+            extraImages: [],
+            articleId: "award-winning-interior-design-2026"
           },
           {
             title: "Excellence in Interior Design Services",
@@ -1167,7 +1182,8 @@ function Awards() {
             category: "Government Service Excellence",
             logo: "/assets/GAF.jpg",
             awardImage: "/assets/award.jpg",
-            extraImages: ["/assets/awards%20GAF.jpg"]
+            extraImages: ["/assets/awards%20GAF.jpg"],
+            articleId: "ghana-armed-forces-award"
           }
         ].map((award, i) => (
           <div key={i} className="relative overflow-hidden bg-white rounded-2xl shadow-lg border border-gray-100 p-6 hover:shadow-xl transition-shadow cursor-pointer" onClick={() => openLightbox(award.awardImage, award)}>
@@ -1257,6 +1273,20 @@ function Awards() {
                         <div className="text-lg font-bold text-gray-900">{lightbox.award.organization}</div>
                       </div>
                     </div>
+
+                    {lightbox.award.articleId && (
+                      <div className="pt-2">
+                        <Link
+                          to={`/news?article=${lightbox.award.articleId}`}
+                          state={{ articleId: lightbox.award.articleId }}
+                          onClick={closeLightbox}
+                          className="inline-flex items-center gap-2 px-5 py-2.5 bg-black hover:bg-slate-900 text-demargo-orange font-bold text-xs uppercase tracking-wider rounded-lg transition shadow-sm"
+                        >
+                          <span>Read Full Story in Newsroom</span>
+                          <span>→</span>
+                        </Link>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
