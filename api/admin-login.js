@@ -1,5 +1,4 @@
 import { timingSafeEqual } from 'node:crypto'
-import { getFirebaseAdminAuth } from '../lib/firebaseAdminAuth.js'
 
 const MAX_FAILED_ATTEMPTS = 5
 const LOCKOUT_MS = 15 * 60 * 1000
@@ -68,6 +67,7 @@ export async function handleAdminLoginRequest(req, res) {
   failedAttempts.delete(ip)
   try {
     const projectId = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'demargo-erms'
+    const { getFirebaseAdminAuth } = await import('../lib/firebaseAdminAuth.js')
     const authAdmin = getFirebaseAdminAuth(
       process.env.FIREBASE_SERVICE_ACCOUNT,
       projectId,

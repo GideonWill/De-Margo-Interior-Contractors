@@ -3,7 +3,6 @@ import {
   getServiceAccountAccessToken,
   createFirestoreRestRepo
 } from '../lib/firestoreRest.js'
-import { getFirebaseAdminAuth } from '../lib/firebaseAdminAuth.js'
 import {
   resolveActorFromToken,
   executeWorkflowAction
@@ -49,7 +48,10 @@ export async function handleWorkflowHttpRequest(req, res) {
       actor,
       repo,
       authAdmin: action === 'create_staff_account'
-        ? () => getFirebaseAdminAuth(process.env.FIREBASE_SERVICE_ACCOUNT, projectId)
+        ? async () => {
+            const { getFirebaseAdminAuth } = await import('../lib/firebaseAdminAuth.js')
+            return getFirebaseAdminAuth(process.env.FIREBASE_SERVICE_ACCOUNT, projectId)
+          }
         : null
     })
 
