@@ -1,14 +1,5 @@
-import express from 'express'
-import dotenv from 'dotenv'
-import path from 'path'
-import { fileURLToPath } from 'url'
 import { timingSafeEqual } from 'node:crypto'
 import { getFirebaseAdminAuth } from '../lib/firebaseAdminAuth.js'
-
-const __filename = fileURLToPath(import.meta.url)
-const __dirname = path.dirname(__filename)
-dotenv.config({ path: path.join(__dirname, '..', '.env.local') })
-dotenv.config({ path: path.join(__dirname, '..', '.env') })
 
 const MAX_FAILED_ATTEMPTS = 5
 const LOCKOUT_MS = 15 * 60 * 1000
@@ -99,8 +90,4 @@ export async function handleAdminLoginRequest(req, res) {
   }
 }
 
-const app = express()
-app.use(express.json({ limit: '2kb' }))
-app.all('/', handleAdminLoginRequest)
-
-export default app
+export default handleAdminLoginRequest
