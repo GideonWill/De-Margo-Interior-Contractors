@@ -6,6 +6,7 @@ import 'lenis/dist/lenis.css'
 import { Helmet } from 'react-helmet'
 import ProjectTracker from './pages/ProjectTracker'
 import AdminPanel from './pages/AdminPanel'
+import ProjectPaymentsApprovals from './pages/ProjectPaymentsApprovals'
 import FabricCollection from './pages/FabricCollection'
 import NewsFeed from './pages/NewsFeed'
 
@@ -2176,6 +2177,7 @@ function AnimatedRoutes() {
         <Route path="/blog" element={<motion.div {...page} transition={{ duration: .35, ease: 'easeOut' }}><NewsFeed /></motion.div>} />
         <Route path="/track" element={<motion.div {...page} transition={{ duration: .35, ease: 'easeOut' }}><ProjectTracker /></motion.div>} />
         <Route path="/admin" element={<motion.div {...page} transition={{ duration: .35, ease: 'easeOut' }}><AdminPanel /></motion.div>} />
+        <Route path="/admin/project-payments" element={<motion.div {...page} transition={{ duration: .35, ease: 'easeOut' }}><ProjectPaymentsApprovals /></motion.div>} />
         <Route path="/contact" element={<motion.div {...page} transition={{ duration: .35, ease: 'easeOut' }}><Contact /></motion.div>} />
       </Routes>
     </AnimatePresence>

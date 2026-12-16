@@ -28,18 +28,21 @@ storage.maxOperationRetryTime = 6000 // 6 seconds
 export const isFirebaseConfigured = true
 
 export const initFirebaseAuth = async () => {
-    // If already signed in, return immediately
+    // Wait for Firebase Auth to finish restoring any persisted Email/Password session
+    if (typeof auth.authStateReady === 'function') {
+        await auth.authStateReady()
+    }
+
+    // If already signed in (e.g. Staff/Director Email Auth or existing Anonymous session), return immediately
     if (auth.currentUser) {
         return auth.currentUser
     }
 
     try {
         const userCredential = await signInAnonymously(auth)
-        console.log('Anonymous auth successful, uid:', userCredential.user.uid)
         return userCredential.user
     } catch (error) {
         console.warn('Firebase anonymous auth failed:', error.code, error.message)
-        // Return null but don't cache the failure — allow retry on next call
         return null
     }
 }

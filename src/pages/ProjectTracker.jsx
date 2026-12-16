@@ -1,7 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { Helmet } from 'react-helmet'
 import { TrophyIcon } from '@heroicons/react/24/outline'
-import { getProjectsByPhone, getProjectById, updateProject, updateProjectPayment, recordPayment, addProjectMessage, updateProjectMessages, clearProjectMessages, subscribeToProject, uploadFile } from '../services/projectService'
+import {
+    getClientProjectsByPhone,
+    getClientProjectById,
+    updateProject,
+    recordPayment,
+    addProjectMessage,
+    updateProjectMessages,
+    clearProjectMessages,
+    subscribeToClientProject,
+    uploadFile
+} from '../services/projectService'
+import { computeProjectFinancials } from '../../lib/projectWorkflowEngine.js'
 
 import './ProjectTracker.css';
 const STAGES = [
@@ -107,7 +118,7 @@ function ProjectTracker() {
         setSelectedProject(null)
         
         try {
-            const results = await getProjectsByPhone(phone)
+            const results = await getClientProjectsByPhone(phone)
             setProjects(results)
             if (results.length === 0) {
                 setError('No projects found associated with this phone number. Please ensure it matches the number used during registration.')
@@ -128,7 +139,7 @@ function ProjectTracker() {
         setLoadingProject(true)
         setError(null)
         try {
-            const proj = await getProjectById(id)
+            const proj = await getClientProjectById(id)
             setSelectedProject(proj)
         } catch (err) {
             console.error('Error fetching project:', err)
@@ -146,7 +157,7 @@ function ProjectTracker() {
             projectSubscriptionRef.current = null
         }
 
-        projectSubscriptionRef.current = subscribeToProject(selectedProject.id, (updatedProject) => {
+        projectSubscriptionRef.current = subscribeToClientProject(selectedProject.id, (updatedProject) => {
             setSelectedProject(prev => {
                 if (!prev || prev.id !== updatedProject.id) return updatedProject
                 return { ...prev, ...updatedProject }
@@ -317,9 +328,10 @@ function ProjectTracker() {
     }
 
     const currentStageIdx = selectedProject ? getStageIndex(selectedProject.status) : 0
-    const percentPaid = selectedProject && selectedProject.totalAmount > 0 
-        ? Math.round((selectedProject.amountPaid / selectedProject.totalAmount) * 100)
-        : 0
+    const clientFinancials = selectedProject ? computeProjectFinancials(selectedProject) : null
+    const percentPaid = clientFinancials ? clientFinancials.paymentCompletionPercent : 0
+    const clientAmountPaid = clientFinancials ? clientFinancials.totalAmountReceived : (selectedProject?.amountPaid || 0)
+    const clientBalance = clientFinancials ? clientFinancials.outstandingBalance : (selectedProject?.balance || 0)
 
     return (
         <main className="project-tracker-theme min-h-screen bg-white text-slate-900 py-16 px-4">
@@ -526,8 +538,8 @@ function ProjectTracker() {
                                     )}
                                 </div>
                                 <div className="flex justify-between text-xs text-slate-600 mt-2">
-                                    <span>GHS {selectedProject.amountPaid.toLocaleString('en-GH')} Paid</span>
-                                    <span>GHS {selectedProject.balance.toLocaleString('en-GH')} Bal</span>
+                                    <span>GHS {clientAmountPaid.toLocaleString('en-GH')} Paid</span>
+                                    <span>GHS {clientBalance.toLocaleString('en-GH')} Bal</span>
                                 </div>
                             </div>
                         </div>
@@ -1066,7 +1078,9 @@ function ProjectPaymentsList({ projectId, triggerReload }) {
         try {
             // Import dynamically or use standard import
             const { getProjectPayments } = await import('../services/projectService')
-            const list = await getProjectPayments(projectId)
+            const list = (await getProjectPayments(projectId)).filter(
+                (p) => !['void', 'voided', 'cancelled', 'rejected'].includes(String(p.status || '').toLowerCase())
+            )
             // Sort by date descending
             list.sort((a, b) => new Date(b.createdAt || b.paidAt) - new Date(a.createdAt || a.paidAt))
             setPayments(list)

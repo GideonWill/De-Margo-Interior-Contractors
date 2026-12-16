@@ -16,6 +16,14 @@ import {
 } from 'firebase/firestore'
 import { db, isFirebaseConfigured, initFirebaseAuth, storage } from '../firebase'
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage'
+import { getFreshStaffIdToken } from './authService'
+import {
+    validateProjectMutationGuard,
+    sanitizeProjectForClient,
+    roundCurrency,
+    toPesewas,
+    fromPesewas
+} from '../../lib/projectWorkflowEngine.js'
 
 const PROJECTS_COLLECTION = 'projects'
 const PAYMENTS_COLLECTION = 'payments'
@@ -302,20 +310,21 @@ const mockUpdateProjectPayment = async (projectId, paymentAmount) => {
     if (idx === -1) throw new Error('Project not found')
     
     const project = projects[idx]
-    const newAmountPaid = (project.amountPaid || 0) + paymentAmount
-    const newBalance = Math.max(0, (project.totalAmount || 0) - newAmountPaid)
-    
-    // Auto-update status if fully paid (or handle custom transitions)
-    let newStatus = project.status
-    if (newBalance <= 0) {
-        newStatus = 'completed'
-    }
-    
+    const guard = validateProjectMutationGuard(project, { amountPaid: project.amountPaid })
+    if (!guard.allowed) throw new Error(guard.reason)
+
+    const newAmountPaid = fromPesewas(Math.max(0, toPesewas(project.amountPaid || 0) + toPesewas(paymentAmount)))
+    const approvedTotalPesewas = Math.max(
+        0,
+        toPesewas(project.totalAmount || 0) + toPesewas(project.approvedAdditionalWorks || 0) - toPesewas(project.approvedDiscounts || 0)
+    )
+    const newBalance = fromPesewas(Math.max(0, approvedTotalPesewas - toPesewas(newAmountPaid)))
+
+    // NEVER automatically change official lifecycle stage to 'completed' on payment
     projects[idx] = {
         ...project,
         amountPaid: newAmountPaid,
         balance: newBalance,
-        status: newStatus,
         updatedAt: new Date().toISOString()
     }
     saveMockData('demargo_mock_projects', projects)
@@ -349,17 +358,24 @@ const mockUpdateProject = async (projectId, updatedData) => {
     const projects = getMockData('demargo_mock_projects', defaultProjects)
     const idx = projects.findIndex(p => p.id === projectId)
     if (idx === -1) throw new Error('Project not found')
+
+    const existing = projects[idx]
+    const guard = validateProjectMutationGuard(existing, updatedData)
+    if (!guard.allowed) throw new Error(guard.reason)
     
-    // Recalculate balance if totalAmount is changing
+    // Recalculate balance if totalAmount or adjustments are changing
     let extra = {}
-    if ('totalAmount' in updatedData) {
-        const total = Number(updatedData.totalAmount) || 0
-        const paid = Number(projects[idx].amountPaid) || 0
-        extra.balance = Math.max(0, total - paid)
+    if ('totalAmount' in updatedData || 'approvedAdditionalWorks' in updatedData || 'approvedDiscounts' in updatedData) {
+        const total = Number('totalAmount' in updatedData ? updatedData.totalAmount : existing.totalAmount) || 0
+        const addWorks = Number('approvedAdditionalWorks' in updatedData ? updatedData.approvedAdditionalWorks : existing.approvedAdditionalWorks) || 0
+        const discounts = Number('approvedDiscounts' in updatedData ? updatedData.approvedDiscounts : existing.approvedDiscounts) || 0
+        const approvedVal = Math.max(0, roundCurrency(total + addWorks - discounts))
+        const paid = Number(existing.amountPaid) || 0
+        extra.balance = Math.max(0, roundCurrency(approvedVal - paid))
     }
 
     projects[idx] = {
-        ...projects[idx],
+        ...existing,
         ...updatedData,
         ...extra,
         updatedAt: new Date().toISOString()
@@ -573,19 +589,22 @@ export const updateProjectPayment = async (projectId, paymentAmount) => {
         }
 
         const projectData = projectSnap.data()
-        const newAmountPaid = (projectData.amountPaid || 0) + paymentAmount
-        const newBalance = Math.max(0, (projectData.totalAmount || 0) - newAmountPaid)
-
-        // Update project status if fully paid
-        let newStatus = projectData.status
-        if (newBalance <= 0) {
-            newStatus = 'completed'
+        const guard = validateProjectMutationGuard(projectData, { amountPaid: projectData.amountPaid })
+        if (!guard.allowed) {
+            throw new Error(guard.reason)
         }
 
+        const newAmountPaid = fromPesewas(Math.max(0, toPesewas(projectData.amountPaid || 0) + toPesewas(paymentAmount)))
+        const approvedTotalPesewas = Math.max(
+            0,
+            toPesewas(projectData.totalAmount || 0) + toPesewas(projectData.approvedAdditionalWorks || 0) - toPesewas(projectData.approvedDiscounts || 0)
+        )
+        const newBalance = fromPesewas(Math.max(0, approvedTotalPesewas - toPesewas(newAmountPaid)))
+
+        // NEVER automatically mark official lifecycle stage as 'completed' upon full payment
         await updateDoc(projectRef, {
             amountPaid: newAmountPaid,
             balance: newBalance,
-            status: newStatus,
             updatedAt: serverTimestamp()
         })
     } catch (error) {
@@ -683,12 +702,21 @@ export const updateProject = async (projectId, updatedData) => {
         if (!projectSnap.exists()) {
             throw new Error('Project not found')
         }
+
+        const existingData = projectSnap.data()
+        const guard = validateProjectMutationGuard(existingData, updatedData)
+        if (!guard.allowed) {
+            throw new Error(guard.reason)
+        }
         
         let extra = {}
-        if ('totalAmount' in updatedData) {
-            const total = Number(updatedData.totalAmount) || 0
-            const paid = Number(projectSnap.data().amountPaid) || 0
-            extra.balance = Math.max(0, total - paid)
+        if ('totalAmount' in updatedData || 'approvedAdditionalWorks' in updatedData || 'approvedDiscounts' in updatedData) {
+            const total = Number('totalAmount' in updatedData ? updatedData.totalAmount : existingData.totalAmount) || 0
+            const addWorks = Number('approvedAdditionalWorks' in updatedData ? updatedData.approvedAdditionalWorks : existingData.approvedAdditionalWorks) || 0
+            const discounts = Number('approvedDiscounts' in updatedData ? updatedData.approvedDiscounts : existingData.approvedDiscounts) || 0
+            const approvedVal = Math.max(0, roundCurrency(total + addWorks - discounts))
+            const paid = Number(existingData.amountPaid) || 0
+            extra.balance = Math.max(0, roundCurrency(approvedVal - paid))
         }
 
         await updateDoc(projectRef, {
@@ -876,29 +904,33 @@ export const deletePayment = async (projectId, paymentId, amount, isApproved) =>
 
     await initFirebaseAuth()
     try {
+        const projectRef = doc(db, PROJECTS_COLLECTION, projectId)
+        const projectSnap = await getDoc(projectRef)
+        if (projectSnap.exists()) {
+            const projectData = projectSnap.data()
+            const guard = validateProjectMutationGuard(projectData, { amountPaid: projectData.amountPaid })
+            if (!guard.allowed) {
+                throw new Error(guard.reason)
+            }
+        }
+
         const paymentRef = doc(db, PAYMENTS_COLLECTION, paymentId)
         await deleteDoc(paymentRef)
 
-        if (isApproved) {
-            const projectRef = doc(db, PROJECTS_COLLECTION, projectId)
-            const projectSnap = await getDoc(projectRef)
-            if (projectSnap.exists()) {
-                const projectData = projectSnap.data()
-                const newAmountPaid = Math.max(0, (projectData.amountPaid || 0) - amount)
-                const newBalance = Math.max(0, (projectData.totalAmount || 0) - newAmountPaid)
-                
-                let newStatus = projectData.status
-                if (newStatus === 'completed' && newBalance > 0) {
-                    newStatus = 'fabric' // default fallback stage when payment is revoked
-                }
+        if (isApproved && projectSnap.exists()) {
+            const projectData = projectSnap.data()
+            const newAmountPaid = fromPesewas(Math.max(0, toPesewas(projectData.amountPaid || 0) - toPesewas(amount)))
+            const approvedTotalPesewas = Math.max(
+                0,
+                toPesewas(projectData.totalAmount || 0) + toPesewas(projectData.approvedAdditionalWorks || 0) - toPesewas(projectData.approvedDiscounts || 0)
+            )
+            const newBalance = fromPesewas(Math.max(0, approvedTotalPesewas - toPesewas(newAmountPaid)))
 
-                await updateDoc(projectRef, {
-                    amountPaid: newAmountPaid,
-                    balance: newBalance,
-                    status: newStatus,
-                    updatedAt: serverTimestamp()
-                })
-            }
+            await updateDoc(projectRef, {
+                amountPaid: newAmountPaid,
+                balance: newBalance,
+                updatedAt: serverTimestamp()
+            })
         }
     } catch (error) {
         console.error('Error deleting payment:', error)
@@ -906,4 +938,89 @@ export const deletePayment = async (projectId, paymentId, amount, isApproved) =>
     }
 }
 
+/* ==========================================================================
+   CLIENT-SAFE PROJECT TRACKER WRAPPERS (Strips internal/Director-only fields)
+   ========================================================================== */
+
+export const getClientProjectById = async (projectId) => {
+    const project = await getProjectById(projectId)
+    return sanitizeProjectForClient(project)
+}
+
+export const getClientProjectsByPhone = async (phone) => {
+    const projects = await getProjectsByPhone(phone)
+    return projects.map(sanitizeProjectForClient)
+}
+
+export const subscribeToClientProject = (projectId, onProjectUpdate) => {
+    return subscribeToProject(projectId, (project) => {
+        onProjectUpdate(sanitizeProjectForClient(project))
+    })
+}
+
+/* ==========================================================================
+   SERVER-VALIDATED WORKFLOW API CLIENT (/api/project-workflow)
+   ========================================================================== */
+
+const WORKFLOW_API_ENDPOINT = '/api/project-workflow'
+
+async function callWorkflowApi(action, body = {}) {
+    const idToken = await getFreshStaffIdToken()
+    const res = await fetch(WORKFLOW_API_ENDPOINT, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`
+        },
+        body: JSON.stringify({ action, ...body })
+    })
+
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || !data.ok) {
+        const err = new Error(data.error || `Workflow API request failed (${res.status}).`)
+        err.statusCode = res.status
+        if (data.reasons) err.reasons = data.reasons
+        throw err
+    }
+    return data
+}
+
+export const confirmInstallationFinished = (projectId, { remarks = '', evidenceUrls = [] } = {}) =>
+    callWorkflowApi('confirm_installation', { projectId, remarks, evidenceUrls })
+
+export const updateProjectViaWorkflow = (projectId, updates) =>
+    callWorkflowApi('update_project', { projectId, updates })
+
+export const recordProjectPaymentViaWorkflow = (projectId, payment) =>
+    callWorkflowApi('record_payment', { projectId, payment })
+
+export const approveProjectPaymentViaWorkflow = (projectId, paymentId) =>
+    callWorkflowApi('approve_payment', { projectId, paymentId })
+
+export const deleteProjectPaymentViaWorkflow = (projectId, paymentId) =>
+    callWorkflowApi('delete_payment', { projectId, paymentId })
+
+export const sendPaymentReminderViaWorkflow = (projectId, { channel, message, confirmResend = false }) =>
+    callWorkflowApi('send_payment_reminder', { projectId, channel, message, confirmResend })
+
+export const createStaffAccountViaWorkflow = ({ name, email, role }) =>
+    callWorkflowApi('create_staff_account', { name, email, role })
+
+export const fetchDirectorDashboard = () =>
+    callWorkflowApi('director_dashboard', {})
+
+export const approveDirectorFinalCompletion = (payload) =>
+    callWorkflowApi('director_approve_completion', payload)
+
+export const reopenDirectorProject = (payload) =>
+    callWorkflowApi('director_reopen_project', payload)
+
+export const reviewLegacyProjects = (payload) =>
+    callWorkflowApi('director_legacy_review', payload)
+
+export const acknowledgeDirectorNotification = (notificationId) =>
+    callWorkflowApi('director_ack_notification', { notificationId })
+
+export const auditDirectorExport = (filterKey, recordCount) =>
+    callWorkflowApi('director_export_audit', { filterKey, recordCount })
 

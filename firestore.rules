@@ -1,0 +1,119 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isStaffAuth() {
+      return isSignedIn() && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    function staffDoc() {
+      return get(/databases/$(database)/documents/staff_users/$(request.auth.uid));
+    }
+
+    function hasStaffRole() {
+      return isStaffAuth() && (
+        request.auth.token.role in ['director', 'admin', 'staff'] ||
+        (exists(/databases/$(database)/documents/staff_users/$(request.auth.uid)) &&
+         staffDoc().data.active != false &&
+         staffDoc().data.role in ['director', 'admin', 'staff'])
+      );
+    }
+
+    function isDirector() {
+      return isStaffAuth() && (
+        request.auth.token.role == 'director' ||
+        (exists(/databases/$(database)/documents/staff_users/$(request.auth.uid)) &&
+         staffDoc().data.active != false &&
+         staffDoc().data.role == 'director')
+      );
+    }
+
+    // Staff & Director role registry (Director-managed only; ordinary staff cannot escalate privileges)
+    match /staff_users/{uid} {
+      allow read: if isStaffAuth() && (request.auth.uid == uid || isDirector());
+      allow write: if isDirector();
+    }
+
+    // Projects collection
+    match /projects/{projectId} {
+      // Clients on /track and staff can read projects
+      allow read: if isSignedIn();
+
+      // New projects created by staff/admin cannot start directly as 'completed'
+      allow create: if hasStaffRole()
+        && request.resource.data.status != 'completed'
+        && !('finalApprovalStatus' in request.resource.data && request.resource.data.finalApprovalStatus == 'approved');
+
+      // Updates:
+      // 1) Clients on /track may only append messages, mark client reads, or approve their own estimate (status -> 'fabric')
+      // 2) Staff/Admin may update non-completion fields while project is NOT locked/completed, and CANNOT set status == 'completed'
+      // 3) Only the Director may transition status to 'completed' (with confirmed installation & zero balance) or reopen a locked project
+      allow update: if (
+        isDirector()
+        && (
+          request.resource.data.status != 'completed'
+          || (
+            resource.data.status == 'installation'
+            && resource.data.installationCompleted == true
+            && request.resource.data.balance == 0
+            && request.resource.data.finalApprovalStatus == 'approved'
+            && request.resource.data.closureStatus == 'closed'
+          )
+        )
+      ) || (
+        hasStaffRole()
+        && resource.data.projectLocked != true
+        && resource.data.status != 'completed'
+        && request.resource.data.status != 'completed'
+        && request.resource.data.finalApprovalStatus == resource.data.finalApprovalStatus
+        && request.resource.data.closureStatus == resource.data.closureStatus
+        && request.resource.data.approvedBy == resource.data.approvedBy
+        && request.resource.data.approvedAt == resource.data.approvedAt
+        && request.resource.data.projectLocked == resource.data.projectLocked
+      ) || (
+        isSignedIn()
+        && resource.data.projectLocked != true
+        && resource.data.status != 'completed'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['messages', 'updatedAt', 'estimateApproved', 'status'])
+        && request.resource.data.status in [resource.data.status, 'fabric']
+      );
+
+      allow delete: if isDirector();
+    }
+
+    // Payments collection
+    match /payments/{paymentId} {
+      allow read: if isSignedIn();
+      // Clients can submit pending proof; staff/director can manage payments on non-locked projects
+      allow create: if isSignedIn() && (
+        (request.resource.data.status == 'pending' && request.resource.data.clientSubmitted == true)
+        || hasStaffRole()
+      );
+      allow update, delete: if hasStaffRole();
+    }
+
+    // Immutable Financial & Operational Audit Trail
+    match /audit_logs/{logId} {
+      allow read: if isDirector();
+      allow create: if hasStaffRole();
+      allow update, delete: if false;
+    }
+
+    // Payment Reminders History
+    match /payment_reminders/{reminderId} {
+      allow read: if hasStaffRole();
+      allow create: if hasStaffRole();
+      allow update, delete: if false;
+    }
+
+    // Director Notifications Queue
+    match /director_notifications/{notifId} {
+      allow read, update: if isDirector();
+      allow create: if hasStaffRole();
+      allow delete: if false;
+    }
+  }
+}

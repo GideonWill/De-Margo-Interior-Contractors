@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react'
 import { Helmet } from 'react-helmet'
+import { Link } from 'react-router-dom'
 import {
     getAllProjects,
     getProjectById,
     createProject,
     updateProject,
-    addProjectMessage,
     updateProjectMessages,
     clearProjectMessages,
     deleteProject,
@@ -14,23 +14,203 @@ import {
     getProjectPayments,
     uploadFile,
     approvePayment,
-    deletePayment
+    deletePayment,
+    confirmInstallationFinished,
+    updateProjectViaWorkflow,
+    recordProjectPaymentViaWorkflow,
+    approveProjectPaymentViaWorkflow,
+    deleteProjectPaymentViaWorkflow,
+    sendPaymentReminderViaWorkflow
 } from '../services/projectService'
+import {
+    loginAdminWithPasscode,
+    logoutStaff,
+    subscribeToAdminPasscodeAuth
+} from '../services/authService'
+import {
+    OFFICIAL_STAGES,
+    ROLES,
+    computeProjectFinancials,
+    evaluateCompletionEligibility,
+    isProjectCompletionLocked,
+    buildPaymentReminderMessage,
+    formatGHS
+} from '../../lib/projectWorkflowEngine.js'
 import './AdminPanel.css';
 import { EyeIcon, EyeSlashIcon } from '@heroicons/react/24/outline';
 import { downloadCustomerDemographicsExcel } from '../utils/exportCustomerDemographics';
+import { buildClientAnalytics, formatProjectMonth } from '../utils/clientAnalytics';
 
-const STAGES = [
-    { key: 'measurement', label: 'Measurement' },
-    { key: 'estimate', label: 'Estimate Review' },
-    { key: 'fabric', label: 'Fabric Selection' },
-    { key: 'production', label: 'Tailoring/Sewing' },
-    { key: 'installation', label: 'Installation' },
-    { key: 'correction', label: 'Correction/Issues' },
-    { key: 'completed', label: 'Completed' }
-]
+const STAGES = OFFICIAL_STAGES
+const formatAnalyticsGHS = (value) => `GHS ${Number(value || 0).toLocaleString('en-GH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
-const PASSCODE = 'demargo-admin-2026'
+const formatAnalyticsDate = (value) => {
+    if (!value) return 'Date unavailable'
+    const date = typeof value?.toDate === 'function'
+        ? value.toDate()
+        : typeof value?.seconds === 'number'
+            ? new Date(value.seconds * 1000)
+            : new Date(value)
+    return Number.isNaN(date.getTime())
+        ? 'Date unavailable'
+        : date.toLocaleDateString('en-GH', { day: '2-digit', month: 'short', year: 'numeric' })
+}
+
+function AnalyticsProjectTable({ title, projects, tone, thresholdLabel }) {
+    const valueClass = tone === 'high' ? 'text-emerald-300' : tone === 'exact' ? 'text-amber-300' : 'text-slate-200'
+    return (
+        <div className="bg-slate-950 border border-slate-800 p-4 rounded-xl min-w-0">
+            <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="text-xs font-black uppercase tracking-wide text-white">{title}</h3>
+                <span className="text-[10px] text-slate-500">{projects.length} projects</span>
+            </div>
+            {projects.length === 0 ? (
+                <p className="text-xs text-slate-500 py-5 text-center">No qualifying projects in this period.</p>
+            ) : (
+                <div className="max-h-80 overflow-auto">
+                    <table className="w-full text-left text-xs">
+                        <thead className="sticky top-0 bg-slate-950 text-[10px] uppercase text-slate-500">
+                            <tr>
+                                <th className="py-2 pr-3">Client / Project</th>
+                                <th className="py-2 pr-3">Recorded</th>
+                                <th className="py-2 text-right">Project value</th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800">
+                            {projects.map((project, index) => (
+                                <tr key={project.id || `${project.clientName}-${project.projectTitle}-${index}`}>
+                                    <td className="py-2.5 pr-3">
+                                        <span className="block font-bold text-white">{project.clientName || 'Unnamed client'}</span>
+                                        <span className="block text-[10px] text-slate-400">{project.projectTitle || 'Untitled project'}</span>
+                                        <span className="block text-[10px] text-slate-600">{STAGES.find((stage) => stage.key === project.status)?.label || project.status || 'Stage unavailable'}</span>
+                                    </td>
+                                    <td className="py-2.5 pr-3 text-slate-400 whitespace-nowrap">{formatAnalyticsDate(project.createdAt)}</td>
+                                    <td className={`py-2.5 text-right font-bold whitespace-nowrap ${valueClass}`}>{formatAnalyticsGHS(project.totalAmount)}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+            <p className="mt-2 text-[10px] text-slate-600">{thresholdLabel}</p>
+        </div>
+    )
+}
+
+function ClientAnalyticsSection({ projects }) {
+    const [selectedMonth, setSelectedMonth] = useState('all')
+    const analytics = useMemo(() => buildClientAnalytics(projects, selectedMonth), [projects, selectedMonth])
+
+    return (
+        <section id="client-analytics" className="bg-slate-900 border border-slate-850 p-6 space-y-5 rounded-3xl shadow-2xl">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                <div>
+                    <h2 className="text-lg font-black text-white uppercase tracking-wide">Client Value &amp; Loyalty Analytics</h2>
+                    <p className="text-xs text-slate-400 mt-1">
+                        Month filters use the recorded project date. Loyalty counts projects across all available history.
+                    </p>
+                </div>
+                <label className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                    Project month
+                    <select
+                        value={selectedMonth}
+                        onChange={(event) => setSelectedMonth(event.target.value)}
+                        className="mt-1 block min-w-48 bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white"
+                    >
+                        <option value="all">All months</option>
+                        {analytics.monthKeys.map((monthKey) => (
+                            <option key={monthKey} value={monthKey}>{formatProjectMonth(monthKey)}</option>
+                        ))}
+                    </select>
+                </label>
+            </div>
+
+            <p className="text-[10px] text-slate-500">
+                Includes approved estimates and projects progressed beyond Estimate; excludes pending/unapproved estimates,
+                cancelled and declined records. Zero or missing values are listed separately, not counted as below-budget projects.
+            </p>
+
+            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+                {[
+                    { label: 'Projects in period', value: analytics.monthProjectCount, tone: 'text-white' },
+                    { label: 'Unique clients', value: analytics.monthClientCount, tone: 'text-white' },
+                    { label: `Over GHS ${analytics.threshold.toLocaleString('en-GH')}`, value: `${analytics.highValueProjects.length} projects / ${analytics.highValueClients} clients`, tone: 'text-emerald-300' },
+                    { label: `Under GHS ${analytics.threshold.toLocaleString('en-GH')}`, value: `${analytics.lowValueProjects.length} projects / ${analytics.lowValueClients} clients`, tone: 'text-orange-300' },
+                    { label: 'Exactly GHS 10,000', value: `${analytics.exactThresholdProjects.length} projects`, tone: 'text-amber-300' },
+                    { label: 'Repeat clients (2+)', value: analytics.repeatClientCount, tone: 'text-demargo-orange' }
+                ].map((card) => (
+                    <div key={card.label} className="bg-slate-950 border border-slate-800 p-3 rounded-xl">
+                        <span className="block text-[9px] uppercase text-slate-500">{card.label}</span>
+                        <span className={`block mt-1 text-sm font-black ${card.tone}`}>{card.value}</span>
+                    </div>
+                ))}
+            </div>
+
+            {analytics.missingDateCount > 0 && (
+                <p className="text-[10px] text-amber-300">
+                    {analytics.missingDateCount} contracted project(s) have no usable recorded date and are omitted from month filtering.
+                </p>
+            )}
+            {analytics.unpricedProjectCount > 0 && (
+                <p className="text-[10px] text-amber-300">
+                    {analytics.unpricedProjectCount} project(s) in this period have no positive project value and are excluded from value bands.
+                </p>
+            )}
+
+            <div className="grid lg:grid-cols-2 gap-4">
+                <AnalyticsProjectTable
+                    title={`Above GHS ${analytics.threshold.toLocaleString('en-GH')}`}
+                    projects={analytics.highValueProjects}
+                    tone="high"
+                    thresholdLabel="Project value is strictly greater than GHS 10,000."
+                />
+                <AnalyticsProjectTable
+                    title={`Below GHS ${analytics.threshold.toLocaleString('en-GH')}`}
+                    projects={analytics.lowValueProjects}
+                    tone="low"
+                    thresholdLabel="Project value is positive and strictly less than GHS 10,000."
+                />
+                <AnalyticsProjectTable
+                    title="Exactly GHS 10,000"
+                    projects={analytics.exactThresholdProjects}
+                    tone="exact"
+                    thresholdLabel="Exactly GHS 10,000 is shown separately."
+                />
+                <div className="bg-slate-950 border border-slate-800 p-4 rounded-xl min-w-0">
+                    <div className="flex items-center justify-between gap-2 mb-3">
+                        <h3 className="text-xs font-black uppercase tracking-wide text-white">Repeat Clients — All History</h3>
+                        <span className="text-[10px] text-slate-500">{analytics.repeatClientCount} clients</span>
+                    </div>
+                    {analytics.repeatClients.length === 0 ? (
+                        <p className="text-xs text-slate-500 py-5 text-center">No clients have 2+ contracted project records yet.</p>
+                    ) : (
+                        <div className="max-h-80 overflow-auto">
+                            <table className="w-full text-left text-xs">
+                                <thead className="sticky top-0 bg-slate-950 text-[10px] uppercase text-slate-500">
+                                    <tr>
+                                        <th className="py-2 pr-3">Client</th>
+                                        <th className="py-2 pr-3 text-right">Projects</th>
+                                        <th className="py-2 text-right">Total value</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-800">
+                                    {analytics.repeatClients.map((client, index) => (
+                                        <tr key={`${client.clientEmail || client.clientPhone || client.clientName}-${index}`}>
+                                            <td className="py-2.5 pr-3 font-bold text-white">{client.clientName}</td>
+                                            <td className="py-2.5 pr-3 text-right text-demargo-orange">{client.projectCount}</td>
+                                            <td className="py-2.5 text-right text-slate-200 whitespace-nowrap">{formatAnalyticsGHS(client.totalValue)}</td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                    <p className="mt-2 text-[10px] text-slate-600">A repeat client has 2+ contracted project records across available history. Missing values are excluded from total value.</p>
+                </div>
+            </div>
+        </section>
+    )
+}
 
 const viewDocument = (url) => {
     if (!url) return;
@@ -63,8 +243,10 @@ const getLocalDateTimeString = () => {
 };
 
 function AdminPanel() {
+    const [staffSession, setStaffSession] = useState(null)
     const [isAuthenticated, setIsAuthenticated] = useState(false)
     const [passcodeInput, setPasscodeInput] = useState('')
+    const [loggingIn, setLoggingIn] = useState(false)
     const [authError, setAuthError] = useState(null);
     const [showPass, setShowPass] = useState(false);
 
@@ -136,8 +318,23 @@ function AdminPanel() {
         estimateSentDate: '',
         selectedFabrics: '',
         installationDate: '',
-        measurementPdfUrls: []
+        measurementPdfUrls: [],
+        paymentDueDate: '',
+        approvedAdditionalWorks: 0,
+        approvedDiscounts: 0
     })
+
+    // Installation Completion Confirmation state
+    const [installConfirmRemarks, setInstallConfirmRemarks] = useState('')
+    const [installEvidenceFile, setInstallEvidenceFile] = useState(null)
+    const [confirmingInstallation, setConfirmingInstallation] = useState(false)
+
+    // Payment Reminder modal state
+    const [showReminderModal, setShowReminderModal] = useState(false)
+    const [reminderChannel, setReminderChannel] = useState('whatsapp')
+    const [reminderMessage, setReminderMessage] = useState('')
+    const [sendingReminder, setSendingReminder] = useState(false)
+    const [confirmDuplicateReminder, setConfirmDuplicateReminder] = useState(false)
 
     // Follow-Up Logger Form States
     const [showFollowUpForm, setShowFollowUpForm] = useState(false)
@@ -177,35 +374,51 @@ function AdminPanel() {
     const [loggingPayment, setLoggingPayment] = useState(false)
     const [manualPaymentFile, setManualPaymentFile] = useState(null)
 
-    // Check authentication on mount
+    // Check Firebase Staff/Director authentication on mount
     useEffect(() => {
-        const isAuth = sessionStorage.getItem('demargo_admin_auth') === 'true'
-        if (isAuth) {
-            setIsAuthenticated(true)
-            fetchData()
-        } else {
-            setLoading(false)
-        }
+        const unsubscribe = subscribeToAdminPasscodeAuth(({ user, error }) => {
+            if (user) {
+                setStaffSession(user)
+                setIsAuthenticated(true)
+                setAuthError(null)
+                fetchData()
+            } else {
+                setStaffSession(null)
+                setIsAuthenticated(false)
+                setProjects([])
+                setPayments([])
+                if (error) setAuthError(error)
+                setLoading(false)
+            }
+        })
+        return () => unsubscribe()
     }, [])
 
-    // Login function
-    const handleLogin = (e) => {
+    // Login function (server-verified shared admin passcode)
+    const handleLogin = async (e) => {
         e.preventDefault()
-        if (passcodeInput === PASSCODE) {
-            sessionStorage.setItem('demargo_admin_auth', 'true')
+        setLoggingIn(true)
+        setAuthError(null)
+        try {
+            const session = await loginAdminWithPasscode(passcodeInput)
+            setStaffSession(session)
             setIsAuthenticated(true)
-            setAuthError(null)
-            fetchData()
-        } else {
-            setAuthError('Incorrect passcode. Please try again.')
+            setPasscodeInput('')
+            await fetchData()
+        } catch (err) {
+            setAuthError(err.message || 'Admin sign-in failed. Check the login code and server configuration.')
+        } finally {
+            setLoggingIn(false)
         }
     }
 
     // Logout function
-    const handleLogout = () => {
-        sessionStorage.removeItem('demargo_admin_auth')
+    const handleLogout = async () => {
+        await logoutStaff()
+        setStaffSession(null)
         setIsAuthenticated(false)
         setProjects([])
+        setPayments([])
     }
 
     // Fetch projects from service
@@ -342,8 +555,13 @@ function AdminPanel() {
             estimateSentDate: updatedProj.estimateSentDate || '',
             selectedFabrics: updatedProj.selectedFabrics || '',
             installationDate: updatedProj.installationDate || '',
-            measurementPdfUrls: mUrls
+            measurementPdfUrls: mUrls,
+            paymentDueDate: updatedProj.paymentDueDate || '',
+            approvedAdditionalWorks: updatedProj.approvedAdditionalWorks || 0,
+            approvedDiscounts: updatedProj.approvedDiscounts || 0
         })
+        setInstallConfirmRemarks('')
+        setInstallEvidenceFile(null)
         
         // Reset follow-up logger form
         setShowFollowUpForm(false)
@@ -441,6 +659,9 @@ function AdminPanel() {
                 projectDescription: editProjData.projectDescription.trim(),
                 serviceAddress: editProjData.serviceAddress.trim(),
                 totalAmount: total,
+                approvedAdditionalWorks: Number(editProjData.approvedAdditionalWorks) || 0,
+                approvedDiscounts: Number(editProjData.approvedDiscounts) || 0,
+                paymentDueDate: editProjData.paymentDueDate || '',
                 measurementDate: editProjData.measurementDate,
                 measurementNotes: editProjData.measurementNotes,
                 estimatePdfUrls: editProjData.estimatePdfUrls,
@@ -454,8 +675,24 @@ function AdminPanel() {
                 measurementPdfUrls: editProjData.measurementPdfUrls,
                 measurementPdfUrl: editProjData.measurementPdfUrls.length > 0 ? editProjData.measurementPdfUrls[0].url : ''
             }
-            
-            await updateProject(selectedProject.id, updatePayload)
+
+            if (isProjectCompletionLocked(selectedProject)) {
+                showToast('This project is officially COMPLETED and locked. Only the Director may reopen it.', 'error')
+                setUpdatingProject(false)
+                return
+            }
+
+            if (updatePayload.status === 'completed' && selectedProject.status !== 'completed') {
+                showToast('Project completion requires confirmed installation, full payment and final approval from the Director.', 'error')
+                setUpdatingProject(false)
+                return
+            }
+
+            if (staffSession?.backendVerified) {
+                await updateProjectViaWorkflow(selectedProject.id, updatePayload)
+            } else {
+                await updateProject(selectedProject.id, updatePayload)
+            }
             showToast('Saved successfully! Project details updated.', 'success')
             
             // Reload all data & select refreshed project
@@ -467,9 +704,112 @@ function AdminPanel() {
             }
         } catch (err) {
             console.error('Update error:', err)
-            showToast('Failed to save project updates.', 'error')
+            showToast(err.message || 'Failed to save project updates.', 'error')
         } finally {
             setUpdatingProject(false)
+        }
+    }
+
+    const handleConfirmInstallationFinished = async () => {
+        if (!selectedProject || confirmingInstallation) return
+        setConfirmingInstallation(true)
+        try {
+            let evidenceUrls = []
+            if (installEvidenceFile) {
+                const path = `receipts/install_evidence_${selectedProject.id}_${Date.now()}_${installEvidenceFile.name}`
+                const url = await uploadFile(path, installEvidenceFile)
+                evidenceUrls.push({ name: installEvidenceFile.name, url })
+            }
+
+            if (staffSession?.backendVerified) {
+                await confirmInstallationFinished(selectedProject.id, {
+                    remarks: installConfirmRemarks.trim(),
+                    evidenceUrls
+                })
+            } else {
+                await updateProject(selectedProject.id, {
+                    status: 'installation',
+                    installationCompleted: true,
+                    installationCompletedAt: new Date().toISOString(),
+                    installationConfirmedBy: {
+                        uid: staffSession?.uid || 'local-staff',
+                        email: staffSession?.email || '',
+                        name: staffSession?.name || 'Admin',
+                        role: staffSession?.role || 'admin'
+                    },
+                    installationCompletionRemarks: installConfirmRemarks.trim(),
+                    installationEvidenceUrls: evidenceUrls
+                })
+            }
+
+            showToast('Physical installation confirmed finished. Official stage remains INSTALLATION until full payment & Director approval.', 'success')
+            setInstallConfirmRemarks('')
+            setInstallEvidenceFile(null)
+
+            const freshList = await getAllProjects()
+            setProjects(freshList)
+            const freshProj = freshList.find(p => p.id === selectedProject.id)
+            if (freshProj) handleSelectProject(freshProj)
+        } catch (err) {
+            console.error('Installation confirmation error:', err)
+            showToast(err.message || 'Failed to confirm installation completion.', 'error')
+        } finally {
+            setConfirmingInstallation(false)
+        }
+    }
+
+    const handleOpenReminderModal = () => {
+        if (!selectedProject) return
+        const fin = computeProjectFinancials(selectedProject, projectPayments)
+        if (fin.outstandingBalance <= 0) {
+            showToast('No outstanding balance remains on this project.', 'error')
+            return
+        }
+        setReminderChannel('whatsapp')
+        setReminderMessage(buildPaymentReminderMessage(selectedProject, fin))
+        setConfirmDuplicateReminder(false)
+        setShowReminderModal(true)
+    }
+
+    const handleSendPaymentReminder = async () => {
+        if (!selectedProject || sendingReminder) return
+        setSendingReminder(true)
+        try {
+            if (staffSession?.backendVerified) {
+                await sendPaymentReminderViaWorkflow(selectedProject.id, {
+                    channel: reminderChannel,
+                    message: reminderMessage,
+                    confirmResend: confirmDuplicateReminder
+                })
+            }
+
+            const cleanPhone = String(selectedProject.clientPhone || '').replace(/[^\d+]/g, '')
+            if (reminderChannel === 'whatsapp' && cleanPhone) {
+                const waPhone = cleanPhone.startsWith('0') ? `233${cleanPhone.slice(1)}` : cleanPhone.replace(/^\+/, '')
+                window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(reminderMessage)}`, '_blank')
+            } else if (reminderChannel === 'email' && selectedProject.clientEmail) {
+                const subject = encodeURIComponent(`Payment Reminder: ${selectedProject.projectTitle}`)
+                window.open(`mailto:${selectedProject.clientEmail}?subject=${subject}&body=${encodeURIComponent(reminderMessage)}`, '_blank')
+            } else if (reminderChannel === 'copy' && navigator.clipboard) {
+                await navigator.clipboard.writeText(reminderMessage)
+            }
+
+            showToast(
+                reminderChannel === 'whatsapp'
+                    ? 'WhatsApp reminder opened and logged (delivery awaits client confirmation).'
+                    : reminderChannel === 'copy'
+                    ? 'Reminder message copied to clipboard and logged.'
+                    : 'Payment reminder logged successfully.',
+                'success'
+            )
+            setShowReminderModal(false)
+        } catch (err) {
+            if (err.statusCode === 409) {
+                setConfirmDuplicateReminder(true)
+            }
+            showToast(err.message || 'Could not send payment reminder.', 'error')
+        } finally {
+            setSendingReminder(false)
         }
     }
 
@@ -831,8 +1171,7 @@ function AdminPanel() {
             const path = `receipts/admin_${selectedProject.id}_${Date.now()}_${manualPaymentFile.name}`
             const receiptUrl = await uploadFile(path, manualPaymentFile)
             
-            // Record payment transaction
-            await recordPayment({
+            const paymentPayload = {
                 projectId: selectedProject.id,
                 amount: amountNum,
                 reference: manualPaymentFile.name,
@@ -843,10 +1182,15 @@ function AdminPanel() {
                 clientName: selectedProject.clientName,
                 transactionId: `TXN_${Date.now()}`,
                 paidAt: new Date().toISOString()
-            })
+            }
 
-            // Update balance
-            await updateProjectPayment(selectedProject.id, amountNum)
+            if (staffSession?.backendVerified) {
+                await recordProjectPaymentViaWorkflow(selectedProject.id, paymentPayload)
+            } else {
+                await recordPayment(paymentPayload)
+                await updateProjectPayment(selectedProject.id, amountNum)
+            }
+
             const timestamp = new Date().toLocaleTimeString('en-GH')
             showToast(`Logged manual payment of GHS ${amountNum} successfully at ${timestamp}.`, 'success')
             setManualPaymentFile(null)
@@ -860,7 +1204,7 @@ function AdminPanel() {
             }
         } catch (err) {
             console.error('Payment logging error:', err)
-            showToast('Failed to log payment.', 'error')
+            showToast(err.message || 'Failed to log payment.', 'error')
         } finally {
             setLoggingPayment(false)
         }
@@ -1010,7 +1354,11 @@ function AdminPanel() {
 
     const handleVerifyPayment = async (projectId, paymentId, amount) => {
         try {
-            await approvePayment(projectId, paymentId, amount)
+            if (staffSession?.backendVerified) {
+                await approveProjectPaymentViaWorkflow(projectId, paymentId)
+            } else {
+                await approvePayment(projectId, paymentId, amount)
+            }
             const timestamp = new Date().toLocaleTimeString('en-GH')
             showToast(`Approved and verified payment of GHS ${amount} successfully at ${timestamp}.`, 'success')
             // Refresh project view
@@ -1022,7 +1370,7 @@ function AdminPanel() {
             }
         } catch (err) {
             console.error('Verify payment error:', err)
-            showToast('Failed to verify and approve payment.', 'error')
+            showToast(err.message || 'Failed to verify and approve payment.', 'error')
         }
     }
 
@@ -1035,7 +1383,11 @@ function AdminPanel() {
         if (!window.confirm(confirmMsg)) return
 
         try {
-            await deletePayment(selectedProject.id, paymentId, amount, isApproved)
+            if (staffSession?.backendVerified) {
+                await deleteProjectPaymentViaWorkflow(selectedProject.id, paymentId)
+            } else {
+                await deletePayment(selectedProject.id, paymentId, amount, isApproved)
+            }
             
             const freshList = await getAllProjects()
             setProjects(freshList)
@@ -1045,35 +1397,13 @@ function AdminPanel() {
             
             const freshProj = freshList.find(p => p.id === selectedProject.id)
             if (freshProj) {
-                setSelectedProject(freshProj)
-                setEditProjData({
-                    status: freshProj.status || 'measurement',
-                    clientName: freshProj.clientName || '',
-                    clientEmail: freshProj.clientEmail || '',
-                    clientPhone: freshProj.clientPhone || '',
-                    projectTitle: freshProj.projectTitle || '',
-                    projectDescription: freshProj.projectDescription || '',
-                    serviceAddress: freshProj.serviceAddress || '',
-                    totalAmount: freshProj.totalAmount || 0,
-                    measurementDate: freshProj.measurementDate || '',
-                    measurementNotes: freshProj.measurementNotes || '',
-                    measurementPdfUrls: freshProj.measurementPdfUrls || [],
-                    estimateDetails: freshProj.estimateDetails || '',
-                    estimateApproved: freshProj.estimateApproved || false,
-                    estimatePdfUrls: freshProj.estimatePdfUrls || [],
-                    selectedFabrics: freshProj.selectedFabrics || '',
-                    fabricSelectionNotes: freshProj.fabricSelectionNotes || '',
-                    installationDate: freshProj.installationDate || '',
-                    installationNotes: freshProj.installationNotes || '',
-                    satisfaction: freshProj.satisfaction || '',
-                    feedbackRemarks: freshProj.feedbackRemarks || ''
-                })
+                handleSelectProject(freshProj)
             }
             
             showToast('Payment record deleted successfully.', 'success')
         } catch (err) {
             console.error('Error deleting payment:', err)
-            showToast('Failed to delete payment record.', 'error')
+            showToast(err.message || 'Failed to delete payment record.', 'error')
         }
     }
 
@@ -1322,7 +1652,7 @@ function AdminPanel() {
         )
     }
 
-    // 1. LOGIN SCREEN
+    // 1. LOGIN SCREEN (Shared Admin Passcode)
     if (!isAuthenticated) {
         return (
                 <main className="admin-panel min-h-screen text-black flex items-center justify-center px-4">
@@ -1333,41 +1663,63 @@ function AdminPanel() {
                     <div className="absolute top-0 left-0 w-2 h-full bg-demargo-orange" />
                     <div className="text-center mb-6">
                         <h1 className="text-2xl font-bold tracking-wider text-white uppercase">Demargo Admin</h1>
-                        <p className="text-xs text-slate-500 mt-1">Please enter passcode to access project database.</p>
+                        <p className="text-xs text-slate-500 mt-1">Enter the shared admin login code to continue.</p>
                     </div>
 
                     <form onSubmit={handleLogin} className="space-y-4">
-                        <div className="relative">
-                            <input
-                                type={showPass ? "text" : "password"}
-                                required
-                                value={passcodeInput}
-                                onChange={(e) => setPasscodeInput(e.target.value)}
-                                placeholder="Security Passcode"
-                                className="w-full px-4 py-3 bg-slate-950 border border-slate-800 text-white placeholder-slate-700 focus:outline-none focus:border-demargo-orange"
-                            />
-                            <button
-                      type="button"
-                      onClick={() => setShowPass(!showPass)}
-                      className="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400"
-                    >
-                      {showPass ? <EyeSlashIcon className="h-5 w-5" /> : <EyeIcon className="h-5 w-5" />}
-                    </button>
+                        <div>
+                            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1">Login Code / Password</label>
+                            <div className="relative">
+                                <input
+                                    type={showPass ? "text" : "password"}
+                                    required
+                                    value={passcodeInput}
+                                    onChange={(e) => setPasscodeInput(e.target.value)}
+                                    placeholder="Enter admin login code"
+                                    className="w-full px-4 py-3 bg-slate-950 border border-slate-800 text-white placeholder-slate-700 focus:outline-none focus:border-demargo-orange"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => setShowPass(!showPass)}
+                                    className="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400"
+                                >
+                                    {showPass ? <EyeSlashIcon className="h-5 w-5" /> : <EyeIcon className="h-5 w-5" />}
+                                </button>
+                            </div>
                         </div>
                         {authError && (
-                            <p className="text-xs text-red-500 font-semibold">{authError}</p>
+                            <p className="allow-custom-colors text-xs text-red-600 bg-red-50 border border-red-200 p-2.5 font-semibold">{authError}</p>
                         )}
                         <button
                             type="submit"
-                            className="w-full py-3 bg-demargo-orange text-white font-bold hover:opacity-90 transition-opacity uppercase tracking-widest text-xs"
+                            disabled={loggingIn}
+                            className="allow-custom-colors w-full py-3 bg-demargo-orange text-white font-bold hover:opacity-90 transition-opacity uppercase tracking-widest text-xs disabled:opacity-50 cursor-pointer"
                         >
-                            Authorize Access
+                            {loggingIn ? 'Authorizing Access...' : 'Authorize Access'}
                         </button>
+                        <p className="text-center text-[11px] text-slate-500">
+                            Admin activity will be recorded as Shared Admin.
+                        </p>
+                        <p className="text-center text-xs text-slate-300">
+                            Company Director?{' '}
+                            <Link to="/admin/project-payments" className="font-semibold text-demargo-orange underline hover:opacity-80">
+                                Sign in to Project Payments & Final Approvals
+                            </Link>
+                        </p>
                     </form>
                 </div>
             </main>
         )
     }
+
+    const isDirectorUser = staffSession?.role === ROLES.DIRECTOR
+    const awaitingDirectorCount = projectsWithCorrectBalance.filter(p =>
+        evaluateCompletionEligibility(p, computeProjectFinancials(p)).readyForDirector
+    ).length
+    const finishedOutstandingCount = projectsWithCorrectBalance.filter(p => {
+        const fin = computeProjectFinancials(p)
+        return p.installationCompleted === true && fin.outstandingBalance > 0 && p.status !== 'completed'
+    }).length
 
     // 2. MAIN ADMIN DASHBOARD
     return (
@@ -1380,10 +1732,40 @@ function AdminPanel() {
                 {/* Admin Header */}
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-850 pb-6">
                     <div>
-                        <h1 className="text-2xl font-black text-white uppercase tracking-wider">Demargo Admin Panel</h1>
-                        <p className="text-xs text-slate-400 mt-0.5">Logged in as Administrator • Secure Cloud DB Mode</p>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <h1 className="text-2xl font-black text-white uppercase tracking-wider">Demargo Admin Panel</h1>
+                            <span className={`allow-custom-colors px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider rounded-full border ${
+                                isDirectorUser
+                                    ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                    : 'bg-slate-100 text-slate-800 border-slate-300'
+                            }`}>
+                                {isDirectorUser ? 'Company Director' : (staffSession?.role || 'Administrator')}
+                            </span>
+                        </div>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                            Signed in as <strong className="font-semibold">{staffSession?.email || staffSession?.name}</strong> • Secure Cloud DB Mode
+                        </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                        {isDirectorUser && (
+                            <Link
+                                to="/admin/project-payments"
+                                className="allow-custom-colors px-4 py-2 bg-demargo-orange hover:opacity-90 text-white transition text-xs font-extrabold uppercase tracking-wider flex items-center gap-2 rounded shadow-sm"
+                            >
+                                <span>Project Payments & Final Approvals</span>
+                                {awaitingDirectorCount > 0 && (
+                                    <span className="px-2 py-0.5 bg-black text-demargo-orange text-[10px] font-black rounded-full">
+                                        {awaitingDirectorCount}
+                                    </span>
+                                )}
+                            </Link>
+                        )}
+                        <a
+                            href="#client-analytics"
+                            className="px-3.5 py-2 border border-demargo-orange/40 text-demargo-orange hover:bg-slate-900/60 transition text-xs font-semibold"
+                        >
+                            Client Analytics
+                        </a>
                         <button
                             onClick={() => setShowExportModal(true)}
                             className="px-3.5 py-2 border border-emerald-300 bg-emerald-50 hover:bg-emerald-100/90 text-emerald-900 transition text-xs font-semibold flex items-center gap-2 dem-rounded-lg shadow-2xs"
@@ -1425,9 +1807,32 @@ function AdminPanel() {
                     )
                     const dueInstallations = projects.filter(p => isProjectDueSoon(p))
 
-                    if (unreadProjects.length === 0 && pendingPaymentProjects.length === 0 && dueInstallations.length === 0) return null
+                    if (unreadProjects.length === 0 && pendingPaymentProjects.length === 0 && dueInstallations.length === 0 && (!isDirectorUser || (awaitingDirectorCount === 0 && finishedOutstandingCount === 0))) return null
                     return (
                         <div className="space-y-2">
+                            {isDirectorUser && (awaitingDirectorCount > 0 || finishedOutstandingCount > 0) && (
+                                <div className="allow-custom-colors border border-amber-400 bg-amber-50 px-4 py-3 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                    <div className="text-xs text-amber-950 font-semibold">
+                                        <span className="font-black uppercase tracking-wider text-amber-800 mr-2">Director Financial Queue:</span>
+                                        {awaitingDirectorCount > 0 && (
+                                            <span className="mr-3">
+                                                <strong>{awaitingDirectorCount}</strong> project{awaitingDirectorCount > 1 ? 's' : ''} awaiting your final completion approval
+                                            </span>
+                                        )}
+                                        {finishedOutstandingCount > 0 && (
+                                            <span>
+                                                <strong>{finishedOutstandingCount}</strong> finished installation{finishedOutstandingCount > 1 ? 's' : ''} with outstanding balance
+                                            </span>
+                                        )}
+                                    </div>
+                                    <Link
+                                        to="/admin/project-payments"
+                                        className="allow-custom-colors px-3 py-1.5 bg-black text-demargo-orange text-[11px] font-black uppercase tracking-wider rounded shrink-0"
+                                    >
+                                        Open Director Approvals →
+                                    </Link>
+                                </div>
+                            )}
                             {dueInstallations.length > 0 && (
                                 <div className="border border-red-600/30 bg-red-950/20 px-4 py-3 rounded-2xl flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
                                     <div className="flex items-center gap-2 text-red-400 text-xs font-bold uppercase tracking-wider">
@@ -1517,6 +1922,8 @@ function AdminPanel() {
                         <span className="text-xl font-black text-green-500 block mt-1">GHS {totalCollected.toLocaleString('en-GH')}</span>
                     </div>
                 </div>
+
+                <ClientAnalyticsSection projects={projects} />
 
                 {/* Primary Workspace: Projects List and Project Details */}
                 <div className="grid lg:grid-cols-12 gap-8">
@@ -1885,7 +2292,12 @@ function AdminPanel() {
                                 <h3 className="font-bold text-white uppercase text-xs tracking-wider">No Project Selected</h3>
                                 <p className="text-[11px] text-slate-500 mt-1 max-w-[220px]">Click a row in the project records directory to manage stages, set measurements, fabrics and log manual payments.</p>
                             </div>
-                        ) : (
+                        ) : (() => {
+                            const selectedFin = computeProjectFinancials(selectedProject, projectPayments)
+                            const selectedElig = evaluateCompletionEligibility(selectedProject, selectedFin)
+                            const selectedLocked = isProjectCompletionLocked(selectedProject)
+
+                            return (
                             <div className="space-y-6">
                                 <div className="lg:hidden">
                                     <button
@@ -1896,19 +2308,50 @@ function AdminPanel() {
                                         <span>←</span> Back to List
                                     </button>
                                 </div>
+
+                                {selectedLocked && (
+                                    <div className="allow-custom-colors p-3 bg-emerald-50 border border-emerald-300 rounded-xl text-[11px] text-emerald-950 font-semibold">
+                                        <span className="font-black uppercase tracking-wider text-emerald-800 block">Officially Completed & Locked</span>
+                                        Approved by {selectedProject.approvedBy?.name || selectedProject.approvedBy?.email || 'Director'}
+                                        {selectedProject.approvedAt ? ` on ${new Date(selectedProject.approvedAt).toLocaleString('en-GH')}` : ''}. Protected operational and financial fields cannot be modified unless reopened by the Director.
+                                    </div>
+                                )}
+
                                 <div className="flex justify-between items-start border-b border-slate-850 pb-4">
                                     <div>
                                         <span className="text-[10px] text-slate-500 uppercase">Selected Project</span>
                                         <h3 className="text-base font-bold text-white mt-0.5">{selectedProject.clientName}</h3>
                                         <p className="text-[10px] text-slate-400 mt-0.5">{selectedProject.projectTitle}</p>
+                                        {selectedElig.internalBadge && (
+                                            <span className={`allow-custom-colors inline-block mt-2 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider rounded border ${
+                                                selectedElig.internalBadge.tone === 'green'
+                                                    ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                                    : selectedElig.internalBadge.tone === 'amber'
+                                                    ? 'bg-amber-100 text-amber-900 border-amber-300'
+                                                    : selectedElig.internalBadge.tone === 'red'
+                                                    ? 'bg-red-100 text-red-900 border-red-300'
+                                                    : 'bg-orange-100 text-orange-900 border-orange-300'
+                                            }`}>
+                                                {selectedElig.internalBadge.label}
+                                            </span>
+                                        )}
                                     </div>
                                     <div className="text-right">
                                         <div className="text-[10px] text-slate-500 uppercase">Payment Status</div>
-                                        <div className="text-lg font-bold text-white mt-1">GHS {selectedProject.amountPaid?.toLocaleString('en-GH') || 0}</div>
-                                        <div className="text-[10px] text-slate-400">of GHS {selectedProject.totalAmount?.toLocaleString('en-GH') || 0}</div>
-                                        <div className={`text-xs font-bold mt-1 ${selectedProject.balance > 0 ? 'text-orange-500' : 'text-green-500'}`}>
-                                            Balance: GHS {selectedProject.balance?.toLocaleString('en-GH') || 0}
+                                        <div className="text-lg font-bold text-white mt-1">{formatGHS(selectedFin.totalAmountReceived)}</div>
+                                        <div className="text-[10px] text-slate-400">of {formatGHS(selectedFin.approvedProjectValue)}</div>
+                                        <div className={`allow-custom-colors text-xs font-bold mt-1 ${selectedFin.outstandingBalance > 0 ? 'text-orange-600' : 'text-emerald-700'}`}>
+                                            Balance: {formatGHS(selectedFin.outstandingBalance)}
                                         </div>
+                                        {selectedFin.outstandingBalance > 0 && selectedProject.status !== 'completed' && (
+                                            <button
+                                                type="button"
+                                                onClick={handleOpenReminderModal}
+                                                className="allow-custom-colors mt-2 px-2.5 py-1 bg-black hover:bg-slate-800 text-demargo-orange text-[10px] font-black uppercase tracking-wider rounded transition cursor-pointer"
+                                            >
+                                                Send Payment Reminder
+                                            </button>
+                                        )}
                                     </div>
                                 </div>
 
@@ -1920,13 +2363,19 @@ function AdminPanel() {
                                     <label className="block text-slate-400 font-bold mb-1 uppercase tracking-wider">Current Lifecycle Stage</label>
                                     <select
                                         value={editProjData.status}
+                                        disabled={selectedLocked}
                                         onChange={(e) => setEditProjData(p => ({ ...p, status: e.target.value }))}
-                                        className="w-full bg-slate-950 border border-slate-850 text-white px-3 py-2 focus:outline-none focus:border-demargo-orange"
+                                        className="w-full bg-slate-950 border border-slate-850 text-white px-3 py-2 focus:outline-none focus:border-demargo-orange disabled:opacity-60"
                                     >
                                         {STAGES.map(s => (
-                                            <option key={s.key} value={s.key}>{s.label}</option>
+                                            <option key={s.key} value={s.key} disabled={s.key === 'completed'}>
+                                                {s.label}{s.key === 'completed' ? ' (Director Approval Only)' : ''}
+                                            </option>
                                         ))}
                                     </select>
+                                    <p className="allow-custom-colors text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-1.5 mt-1.5 font-medium rounded">
+                                        Project completion requires confirmed installation, full payment and final approval from the Director.
+                                    </p>
                                 </div>
 
                                 {/* Client Details Row */}
@@ -1965,9 +2414,45 @@ function AdminPanel() {
                                         <label className="block text-slate-500 font-bold mb-1 uppercase">Total Estimate (GHS)</label>
                                         <input
                                             type="number"
+                                            disabled={selectedLocked}
                                             value={editProjData.totalAmount}
                                             onChange={(e) => setEditProjData(p => ({ ...p, totalAmount: parseFloat(e.target.value) || 0 }))}
-                                            className="w-full bg-slate-950 border border-slate-850 text-white px-3 py-2 focus:outline-none"
+                                            className="w-full bg-slate-950 border border-slate-850 text-white px-3 py-2 focus:outline-none disabled:opacity-60"
+                                        />
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                    <div>
+                                        <label className="block text-slate-500 font-bold mb-1 uppercase text-[10px]">Additional Works (GHS)</label>
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            disabled={selectedLocked}
+                                            value={editProjData.approvedAdditionalWorks}
+                                            onChange={(e) => setEditProjData(p => ({ ...p, approvedAdditionalWorks: parseFloat(e.target.value) || 0 }))}
+                                            className="w-full bg-slate-950 border border-slate-850 text-white px-3 py-2 focus:outline-none disabled:opacity-60"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-slate-500 font-bold mb-1 uppercase text-[10px]">Discounts (GHS)</label>
+                                        <input
+                                            type="number"
+                                            min="0"
+                                            disabled={selectedLocked}
+                                            value={editProjData.approvedDiscounts}
+                                            onChange={(e) => setEditProjData(p => ({ ...p, approvedDiscounts: parseFloat(e.target.value) || 0 }))}
+                                            className="w-full bg-slate-950 border border-slate-850 text-white px-3 py-2 focus:outline-none disabled:opacity-60"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-slate-500 font-bold mb-1 uppercase text-[10px]">Payment Due Date</label>
+                                        <input
+                                            type="date"
+                                            disabled={selectedLocked}
+                                            value={editProjData.paymentDueDate}
+                                            onChange={(e) => setEditProjData(p => ({ ...p, paymentDueDate: e.target.value }))}
+                                            className="w-full bg-slate-950 border border-slate-850 text-white px-3 py-2 focus:outline-none disabled:opacity-60"
                                         />
                                     </div>
                                 </div>
@@ -2624,17 +3109,18 @@ function AdminPanel() {
                                     </div>
                                 </div>
 
-                                {/* 4. Installation scheduling */}
+                                {/* 4. Installation scheduling & physical completion confirmation */}
                                 <div className="border-t border-slate-850 pt-4 space-y-3">
-                                    <span className="font-extrabold text-white uppercase text-[10px] tracking-wider block">4. Installation Information</span>
+                                    <span className="font-extrabold text-white uppercase text-[10px] tracking-wider block">4. Installation Information & Physical Completion</span>
                                     <div>
                                         <label className="block text-slate-500 font-semibold mb-1">Installation Date</label>
                                         <div className="flex gap-2">
                                             <input
                                                 type="datetime-local"
+                                                disabled={selectedLocked}
                                                 value={editProjData.installationDate}
                                                 onChange={(e) => setEditProjData(p => ({ ...p, installationDate: e.target.value }))}
-                                                className="flex-1 bg-slate-950 border border-slate-850 text-white px-3 py-2 focus:outline-none focus:border-demargo-orange focus:ring-1 focus:ring-demargo-orange/20 transition-all duration-200"
+                                                className="flex-1 bg-slate-950 border border-slate-850 text-white px-3 py-2 focus:outline-none focus:border-demargo-orange focus:ring-1 focus:ring-demargo-orange/20 transition-all duration-200 disabled:opacity-60"
                                             />
                                             <button
                                                 type="button"
@@ -2651,16 +3137,84 @@ function AdminPanel() {
                                             </button>
                                         </div>
                                     </div>
+
+                                    {selectedProject.installationCompleted === true ? (
+                                        <div className="allow-custom-colors bg-emerald-50 border border-emerald-200 p-3 rounded-xl space-y-1 text-[11px] text-emerald-950">
+                                            <div className="font-black uppercase tracking-wider text-emerald-800">
+                                                ✓ Physical Installation Confirmed Finished
+                                            </div>
+                                            <div>
+                                                Confirmed At: {selectedProject.installationCompletedAt ? new Date(selectedProject.installationCompletedAt).toLocaleString('en-GH') : 'Recorded'}
+                                            </div>
+                                            {selectedProject.installationConfirmedBy && (
+                                                <div>
+                                                    Confirmed By: {selectedProject.installationConfirmedBy.name || selectedProject.installationConfirmedBy.email}
+                                                </div>
+                                            )}
+                                            {selectedProject.installationCompletionRemarks && (
+                                                <div>Remarks: {selectedProject.installationCompletionRemarks}</div>
+                                            )}
+                                            {(selectedProject.installationEvidenceUrls || []).length > 0 && (
+                                                <div className="flex flex-wrap gap-2 pt-1">
+                                                    {selectedProject.installationEvidenceUrls.map((ev, idx) => (
+                                                        <button
+                                                            key={idx}
+                                                            type="button"
+                                                            onClick={() => viewDocument(ev.url)}
+                                                            className="underline font-bold text-emerald-900 cursor-pointer"
+                                                        >
+                                                            📎 {ev.name || `Evidence ${idx + 1}`}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </div>
+                                    ) : (selectedProject.status === 'installation' || selectedProject.status === 'correction') && !selectedLocked ? (
+                                        <div className="allow-custom-colors bg-amber-50 border border-amber-300 p-3.5 rounded-xl space-y-2.5">
+                                            <div className="text-[11px] font-black uppercase tracking-wider text-amber-900">
+                                                Physical Installation Completion Confirmation
+                                            </div>
+                                            <p className="text-[11px] text-amber-900 leading-relaxed">
+                                                Confirming installation records operational completion internally while keeping the official lifecycle stage and client tracker at <strong>INSTALLATION</strong> until full payment and Director approval.
+                                            </p>
+                                            <textarea
+                                                rows="2"
+                                                value={installConfirmRemarks}
+                                                onChange={(e) => setInstallConfirmRemarks(e.target.value)}
+                                                placeholder="Optional installation completion remarks (e.g., all rooms mounted & dressed cleanly)..."
+                                                className="w-full bg-white border border-amber-300 text-black px-2.5 py-2 text-xs rounded focus:outline-none"
+                                            />
+                                            <div>
+                                                <label className="block text-[10px] font-bold text-amber-900 mb-1 uppercase">
+                                                    Supporting Installation Evidence (Optional photo/PDF)
+                                                </label>
+                                                <input
+                                                    type="file"
+                                                    accept="image/*,.pdf"
+                                                    onChange={(e) => setInstallEvidenceFile(e.target.files[0] || null)}
+                                                    className="w-full text-[11px] bg-white border border-amber-300 p-1.5 rounded"
+                                                />
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={handleConfirmInstallationFinished}
+                                                disabled={confirmingInstallation}
+                                                className="allow-custom-colors w-full py-2.5 bg-black hover:bg-slate-800 text-demargo-orange font-black uppercase tracking-wider text-[11px] rounded transition cursor-pointer disabled:opacity-50"
+                                            >
+                                                {confirmingInstallation ? 'Confirming Installation...' : 'CONFIRM INSTALLATION FINISHED'}
+                                            </button>
+                                        </div>
+                                    ) : null}
                                 </div>
 
                                 {/* Save Button */}
                                 <button
                                     type="button"
                                     onClick={handleUpdateProject}
-                                    disabled={updatingProject}
+                                    disabled={updatingProject || selectedLocked}
                                     className="w-full py-3 bg-demargo-orange hover:bg-orange-600 text-black font-extrabold transition uppercase tracking-wider text-xs cursor-pointer disabled:opacity-50"
                                 >
-                                    {updatingProject ? 'Saving Changes...' : 'Save All Changes'}
+                                    {selectedLocked ? 'Project Locked (Director Reopen Required)' : updatingProject ? 'Saving Changes...' : 'Save All Changes'}
                                 </button>
                             </div>
 
@@ -2706,10 +3260,10 @@ function AdminPanel() {
                                     </div>
                                     <button
                                         type="submit"
-                                        disabled={loggingPayment}
-                                        className="w-full py-2 bg-emerald-700 hover:bg-emerald-650 text-white font-bold transition uppercase tracking-wider text-[10px]"
+                                        disabled={loggingPayment || selectedLocked}
+                                        className="w-full py-2 bg-emerald-700 hover:bg-emerald-650 text-white font-bold transition uppercase tracking-wider text-[10px] disabled:opacity-50"
                                     >
-                                        {loggingPayment ? 'Logging...' : 'Log Offline Payment'}
+                                        {selectedLocked ? 'Payments Locked (Completed)' : loggingPayment ? 'Logging...' : 'Log Offline Payment'}
                                     </button>
                                 </form>
                             </div>
@@ -2749,7 +3303,7 @@ function AdminPanel() {
                                                                 📄 Receipt
                                                             </button>
                                                         )}
-                                                        {p.status === 'pending' && (
+                                                        {p.status === 'pending' && !selectedLocked && (
                                                             <button
                                                                 onClick={() => handleVerifyPayment(selectedProject.id, p.id, p.amount)}
                                                                 className="px-2 py-0.5 bg-emerald-800 hover:bg-emerald-700 text-emerald-200 text-[8px] font-bold uppercase transition"
@@ -2757,13 +3311,15 @@ function AdminPanel() {
                                                                 ✓ Approve
                                                             </button>
                                                         )}
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleDeletePayment(p.id, p.amount, p.status !== 'pending')}
-                                                            className="btn-delete-red allow-custom-colors px-2 py-0.5 text-[9px] font-bold uppercase rounded transition flex items-center gap-1 cursor-pointer"
-                                                        >
-                                                            <span style={{ color: '#ffffff' }}>✕ Delete</span>
-                                                        </button>
+                                                        {!selectedLocked && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => handleDeletePayment(p.id, p.amount, p.status !== 'pending')}
+                                                                className="btn-delete-red allow-custom-colors px-2 py-0.5 text-[9px] font-bold uppercase rounded transition flex items-center gap-1 cursor-pointer"
+                                                            >
+                                                                <span style={{ color: '#ffffff' }}>✕ Delete</span>
+                                                            </button>
+                                                        )}
                                                     </div>
                                                 </div>
                                             </div>
@@ -2876,7 +3432,8 @@ function AdminPanel() {
                                 </div>
                             </div>
 
-                            {/* Danger Zone: Delete Record Button */}
+                            {/* Danger Zone: Delete Record Button (hidden on locked completed projects) */}
+                            {!selectedLocked && (
                             <div className="pt-4 border-t border-slate-850 flex justify-end">
                                 <button
                                     type="button"
@@ -2889,8 +3446,10 @@ function AdminPanel() {
                                     <span style={{ color: '#ffffff' }}>Delete Project Record</span>
                                 </button>
                             </div>
+                            )}
                         </div>
-                        )}
+                        )
+                        })()}
                     </div>
                 </div>
             </div>
@@ -3304,6 +3863,72 @@ function AdminPanel() {
                                 className="btn-delete-red allow-custom-colors flex-1 py-2.5 bg-red-600 text-white hover:bg-red-700 transition text-xs font-bold uppercase rounded-lg shadow-md disabled:opacity-50 cursor-pointer"
                             >
                                 <span style={{ color: '#ffffff' }}>{deleting ? 'Deleting...' : 'Yes, Delete Project'}</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Payment Reminder Modal */}
+            {showReminderModal && selectedProject && (
+                <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => !sendingReminder && setShowReminderModal(false)}>
+                    <div className="allow-custom-colors bg-white border border-slate-200 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl" onClick={e => e.stopPropagation()}>
+                        <div className="flex justify-between items-center border-b border-slate-200 pb-3">
+                            <div>
+                                <h3 className="text-sm font-black uppercase tracking-wider text-black">Send Client Payment Reminder</h3>
+                                <p className="text-[11px] text-slate-600">{selectedProject.clientName} • {selectedProject.clientPhone}</p>
+                            </div>
+                            <button type="button" onClick={() => setShowReminderModal(false)} className="text-slate-500 hover:text-black font-bold">✕</button>
+                        </div>
+
+                        <div className="space-y-3 text-xs">
+                            <div>
+                                <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Communication Channel</label>
+                                <select
+                                    value={reminderChannel}
+                                    onChange={(e) => setReminderChannel(e.target.value)}
+                                    className="w-full bg-slate-50 border border-slate-300 text-black px-3 py-2 rounded"
+                                >
+                                    <option value="whatsapp">WhatsApp ({selectedProject.clientPhone || 'No Phone'})</option>
+                                    <option value="email">Email ({selectedProject.clientEmail || 'No Email'})</option>
+                                    <option value="copy">Copy Message to Clipboard</option>
+                                    <option value="manual">Log Manual Reminder</option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <label className="block text-[10px] font-bold uppercase text-slate-600 mb-1">Editable Message Preview</label>
+                                <textarea
+                                    rows="9"
+                                    value={reminderMessage}
+                                    onChange={(e) => setReminderMessage(e.target.value)}
+                                    className="w-full bg-slate-50 border border-slate-300 text-black p-3 rounded text-xs leading-relaxed"
+                                />
+                            </div>
+
+                            {confirmDuplicateReminder && (
+                                <div className="p-2.5 bg-amber-50 border border-amber-300 text-amber-900 text-[11px] rounded font-semibold">
+                                    A reminder for this balance was already logged within the last 24 hours. Click send again to confirm intentional resend.
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="flex gap-2 justify-end pt-2 border-t border-slate-200">
+                            <button
+                                type="button"
+                                disabled={sendingReminder}
+                                onClick={() => setShowReminderModal(false)}
+                                className="px-4 py-2 border border-slate-300 text-slate-700 font-bold text-xs rounded hover:bg-slate-100"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                disabled={sendingReminder}
+                                onClick={handleSendPaymentReminder}
+                                className="px-4 py-2 bg-demargo-orange text-white font-black text-xs uppercase tracking-wider rounded hover:opacity-90 disabled:opacity-50"
+                            >
+                                {sendingReminder ? 'Logging...' : confirmDuplicateReminder ? 'Confirm Resend Reminder' : 'Send & Log Reminder'}
                             </button>
                         </div>
                     </div>
