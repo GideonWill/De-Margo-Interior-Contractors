@@ -33,6 +33,7 @@ import { downloadDirectorFinancialReportExcel } from '../utils/exportDirectorFin
 import { EyeIcon, EyeSlashIcon } from '@heroicons/react/24/outline'
 
 const STAGE_LABEL = Object.fromEntries(OFFICIAL_STAGES.map((s) => [s.key, s.label]))
+const RECORDS_PER_PAGE = 15
 
 const FILTER_OPTIONS = [
   { key: 'ALL_PROJECTS', label: 'All Projects' },
@@ -109,6 +110,7 @@ export default function ProjectPaymentsApprovals() {
   const [activeFilter, setActiveFilter] = useState('ALL_PROJECTS')
   const [searchQuery, setSearchQuery] = useState('')
   const [sortBy, setSortBy] = useState('highest_outstanding')
+  const [currentPage, setCurrentPage] = useState(1)
   const [selectedId, setSelectedId] = useState(null)
   const [mobileView, setMobileView] = useState('list')
   const [detailTab, setDetailTab] = useState('overview') // 'overview' | 'audit'
@@ -199,6 +201,20 @@ export default function ProjectPaymentsApprovals() {
     })
   }
 
+  const handleFilterChange = (filter) => {
+    setActiveFilter(filter)
+    setCurrentPage(1)
+    scrollToSection(recordsListRef)
+  }
+
+  const handlePageChange = (page) => {
+    setCurrentPage(page)
+    window.requestAnimationFrame(() => {
+      recordsListRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+      recordsListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
+
   const handleLogin = async (e) => {
     e.preventDefault()
     setLoggingIn(true)
@@ -281,6 +297,19 @@ export default function ProjectPaymentsApprovals() {
     const filtered = filterDirectorRecords(dashboard.records, activeFilter, searchQuery)
     return sortDirectorRecords(filtered, sortBy)
   }, [dashboard, activeFilter, searchQuery, sortBy])
+
+  const totalPages = Math.max(1, Math.ceil(filteredRecords.length / RECORDS_PER_PAGE))
+  const safeCurrentPage = Math.min(currentPage, totalPages)
+  const pageRecords = filteredRecords.slice(
+    (safeCurrentPage - 1) * RECORDS_PER_PAGE,
+    safeCurrentPage * RECORDS_PER_PAGE
+  )
+  const firstRecord = filteredRecords.length ? (safeCurrentPage - 1) * RECORDS_PER_PAGE + 1 : 0
+  const lastRecord = Math.min(safeCurrentPage * RECORDS_PER_PAGE, filteredRecords.length)
+
+  useEffect(() => {
+    if (currentPage !== safeCurrentPage) setCurrentPage(safeCurrentPage)
+  }, [currentPage, safeCurrentPage])
 
   const selectedRecord = useMemo(() => {
     if (!dashboard?.records || !selectedId) return null
@@ -777,10 +806,7 @@ export default function ProjectPaymentsApprovals() {
               <button
                 key={card.label}
                 type="button"
-                onClick={() => {
-                  setActiveFilter(card.filter)
-                  scrollToSection(recordsListRef)
-                }}
+                onClick={() => handleFilterChange(card.filter)}
                 className={`text-left bg-white border border-slate-200 border-l-4 ${accentClass} p-4 transition shadow-xs hover:shadow-md cursor-pointer ${
                   isSelected ? 'ring-2 ring-demargo-orange' : ''
                 }`}
@@ -811,7 +837,10 @@ export default function ProjectPaymentsApprovals() {
               </h2>
               <select
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
+                onChange={(e) => {
+                  setSortBy(e.target.value)
+                  setCurrentPage(1)
+                }}
                 className="bg-[#f5f5f5] border border-slate-300 text-black text-xs px-3 py-1.5 font-semibold"
               >
                 {SORT_OPTIONS.map((opt) => (
@@ -825,7 +854,10 @@ export default function ProjectPaymentsApprovals() {
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value)
+                setCurrentPage(1)
+              }}
               placeholder="Search by client name, phone, project title, reference, or location..."
               className="w-full bg-[#f5f5f5] border border-slate-300 text-black placeholder-slate-500 px-3 py-2 text-xs focus:outline-none focus:border-demargo-orange"
             />
@@ -839,10 +871,7 @@ export default function ProjectPaymentsApprovals() {
                   <button
                     key={f.key}
                     type="button"
-                    onClick={() => {
-                      setActiveFilter(f.key)
-                      scrollToSection(recordsListRef)
-                    }}
+                    onClick={() => handleFilterChange(f.key)}
                     className={`px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide border transition cursor-pointer ${
                       isActive
                         ? 'bg-black text-demargo-orange border-black'
@@ -870,7 +899,7 @@ export default function ProjectPaymentsApprovals() {
               ) : filteredRecords.length === 0 ? (
                 <div className="py-12 text-center text-xs text-slate-500 italic">No project payment records match this filter.</div>
               ) : (
-                filteredRecords.map((item) => {
+                pageRecords.map((item) => {
                   const fin = item.financials
                   const op = item.operational
                   const elig = item.eligibility
@@ -944,11 +973,61 @@ export default function ProjectPaymentsApprovals() {
                           </span>
                         )}
                       </div>
+
                     </div>
                   )
                 })
               )}
             </div>
+            {filteredRecords.length > 0 && (
+              <nav
+                aria-label="Project records pagination"
+                className="flex flex-col gap-3 border-t border-slate-200 pt-3 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <p className="text-[11px] font-semibold text-slate-600" aria-live="polite">
+                  Showing {firstRecord}–{lastRecord} of {filteredRecords.length} records
+                </p>
+                <div className="flex flex-wrap items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => handlePageChange(safeCurrentPage - 1)}
+                    disabled={safeCurrentPage === 1}
+                    className="border border-slate-300 px-2.5 py-1.5 text-[10px] font-bold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Previous
+                  </button>
+                  {Array.from({ length: totalPages }, (_, index) => {
+                    const page = index + 1
+                    const rangeStart = (page - 1) * RECORDS_PER_PAGE + 1
+                    const rangeEnd = Math.min(page * RECORDS_PER_PAGE, filteredRecords.length)
+                    return (
+                      <button
+                        key={page}
+                        type="button"
+                        onClick={() => handlePageChange(page)}
+                        aria-label={`Show records ${rangeStart}–${rangeEnd}`}
+                        aria-current={page === safeCurrentPage ? 'page' : undefined}
+                        className={`border px-2.5 py-1.5 text-[10px] font-bold ${
+                          page === safeCurrentPage
+                            ? 'border-black bg-black text-demargo-orange'
+                            : 'border-slate-300 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {rangeStart}–{rangeEnd}
+                      </button>
+                    )
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => handlePageChange(safeCurrentPage + 1)}
+                    disabled={safeCurrentPage === totalPages}
+                    className="border border-slate-300 px-2.5 py-1.5 text-[10px] font-bold text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Next
+                  </button>
+                </div>
+              </nav>
+            )}
           </div>
 
           {/* Right Column: Selected Project Financial Details & Approval Controls */}
