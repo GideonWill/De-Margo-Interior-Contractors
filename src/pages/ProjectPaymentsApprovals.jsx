@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect, useMemo, useRef } from 'react'
 import { Helmet } from 'react-helmet'
 import { Link } from 'react-router-dom'
 import {
@@ -112,6 +112,8 @@ export default function ProjectPaymentsApprovals() {
   const [selectedId, setSelectedId] = useState(null)
   const [mobileView, setMobileView] = useState('list')
   const [detailTab, setDetailTab] = useState('overview') // 'overview' | 'audit'
+  const recordsListRef = useRef(null)
+  const detailsPanelRef = useRef(null)
 
   // Approval Modal state
   const [showApproveModal, setShowApproveModal] = useState(false)
@@ -181,6 +183,21 @@ export default function ProjectPaymentsApprovals() {
     })
     return () => unsub()
   }, [])
+
+  useEffect(() => {
+    if (!selectedId || mobileView !== 'details') return undefined
+
+    const frame = window.requestAnimationFrame(() => {
+      detailsPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [selectedId, mobileView])
+
+  const scrollToSection = (ref) => {
+    window.requestAnimationFrame(() => {
+      ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+  }
 
   const handleLogin = async (e) => {
     e.preventDefault()
@@ -760,7 +777,10 @@ export default function ProjectPaymentsApprovals() {
               <button
                 key={card.label}
                 type="button"
-                onClick={() => setActiveFilter(card.filter)}
+                onClick={() => {
+                  setActiveFilter(card.filter)
+                  scrollToSection(recordsListRef)
+                }}
                 className={`text-left bg-white border border-slate-200 border-l-4 ${accentClass} p-4 transition shadow-xs hover:shadow-md cursor-pointer ${
                   isSelected ? 'ring-2 ring-demargo-orange' : ''
                 }`}
@@ -782,7 +802,9 @@ export default function ProjectPaymentsApprovals() {
         {/* Two-Column Directory & Details Workspace */}
         <div className="grid lg:grid-cols-12 gap-6">
           {/* Left Column: Searchable, Filterable, Sortable Directory */}
-          <div className={`${mobileView === 'details' ? 'hidden' : 'block'} lg:block lg:col-span-7 bg-white border border-slate-200 p-5 space-y-4`}>
+          <div
+            className={`${mobileView === 'details' ? 'hidden' : 'block'} lg:block lg:col-span-7 bg-white border border-slate-200 p-5 space-y-4 scroll-mt-20`}
+          >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
               <h2 className="text-sm font-black uppercase tracking-wider text-black">
                 Project Payment Records Directory ({filteredRecords.length})
@@ -817,7 +839,10 @@ export default function ProjectPaymentsApprovals() {
                   <button
                     key={f.key}
                     type="button"
-                    onClick={() => setActiveFilter(f.key)}
+                    onClick={() => {
+                      setActiveFilter(f.key)
+                      scrollToSection(recordsListRef)
+                    }}
                     className={`px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide border transition cursor-pointer ${
                       isActive
                         ? 'bg-black text-demargo-orange border-black'
@@ -831,7 +856,15 @@ export default function ProjectPaymentsApprovals() {
             </div>
 
             {/* Records List */}
-            <div className="space-y-2.5 max-h-[760px] overflow-y-auto pr-1">
+            <div
+              ref={recordsListRef}
+              data-lenis-prevent="true"
+              role="region"
+              aria-label="Project payment records"
+              tabIndex={0}
+              className="space-y-2.5 max-h-[70vh] md:max-h-[760px] overflow-y-auto overscroll-contain touch-pan-y pr-1 scroll-mt-20 focus:outline-none focus-visible:ring-2 focus-visible:ring-demargo-orange"
+              style={{ WebkitOverflowScrolling: 'touch' }}
+            >
               {loading && !dashboard ? (
                 <div className="py-12 text-center text-xs text-slate-500">Loading live project & payment records...</div>
               ) : filteredRecords.length === 0 ? (
@@ -919,7 +952,10 @@ export default function ProjectPaymentsApprovals() {
           </div>
 
           {/* Right Column: Selected Project Financial Details & Approval Controls */}
-          <div className={`${mobileView === 'list' ? 'hidden' : 'block'} lg:block lg:col-span-5 bg-white border border-slate-200 p-5 space-y-5`}>
+          <div
+            ref={detailsPanelRef}
+            className={`${mobileView === 'list' ? 'hidden' : 'block'} lg:block lg:col-span-5 bg-white border border-slate-200 p-5 space-y-5 scroll-mt-20`}
+          >
             {!selectedRecord ? (
               <div className="min-h-[24rem] flex flex-col items-center justify-center text-center p-6 border border-dashed border-slate-300 text-slate-500">
                 <span className="text-3xl mb-2">💼</span>
@@ -933,7 +969,10 @@ export default function ProjectPaymentsApprovals() {
                 <div className="lg:hidden">
                   <button
                     type="button"
-                    onClick={() => setMobileView('list')}
+                    onClick={() => {
+                      setMobileView('list')
+                      scrollToSection(recordsListRef)
+                    }}
                     className="px-3 py-1.5 border border-slate-300 text-xs font-bold uppercase"
                   >
                     ← Back to Directory
@@ -963,7 +1002,14 @@ export default function ProjectPaymentsApprovals() {
                 </div>
 
                 {detailTab === 'audit' ? (
-                  <div className="space-y-2.5 max-h-[680px] overflow-y-auto pr-1">
+                  <div
+                    data-lenis-prevent="true"
+                    role="region"
+                    aria-label="Project audit trail"
+                    tabIndex={0}
+                    className="space-y-2.5 max-h-[70vh] md:max-h-[680px] overflow-y-auto overscroll-contain touch-pan-y pr-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-demargo-orange"
+                    style={{ WebkitOverflowScrolling: 'touch' }}
+                  >
                     {selectedAuditLogs.length === 0 ? (
                       <p className="text-slate-500 italic py-6 text-center">No audit events recorded for this project yet.</p>
                     ) : (
@@ -1086,7 +1132,14 @@ export default function ProjectPaymentsApprovals() {
                         {selectedRecord.projectPayments.length === 0 ? (
                           <p className="text-[11px] text-slate-500 italic">No payment ledger transactions recorded.</p>
                         ) : (
-                          <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                          <div
+                            data-lenis-prevent="true"
+                            role="region"
+                            aria-label="Project payment history"
+                            tabIndex={0}
+                            className="space-y-1.5 max-h-[40vh] md:max-h-48 overflow-y-auto overscroll-contain touch-pan-y pr-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-demargo-orange"
+                            style={{ WebkitOverflowScrolling: 'touch' }}
+                          >
                             {selectedRecord.projectPayments.map((p) => (
                               <div key={p.id} className="p-2 bg-white border border-slate-200 flex justify-between items-center gap-2 text-[11px]">
                                 <div>
