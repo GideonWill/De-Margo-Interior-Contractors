@@ -70,7 +70,7 @@ function AnalyticsProjectTable({ title, projects, tone, thresholdLabel }) {
                 <div
                     data-lenis-prevent="true"
                     role="region"
-                    aria-label="Repeat clients list"
+                    aria-label={`${title} project list`}
                     tabIndex={0}
                     className="max-h-80 overflow-y-auto overscroll-contain touch-pan-y focus:outline-none focus-visible:ring-2 focus-visible:ring-demargo-orange"
                 >
@@ -106,9 +106,33 @@ function AnalyticsProjectTable({ title, projects, tone, thresholdLabel }) {
 function ClientAnalyticsSection({ projects }) {
     const [selectedMonth, setSelectedMonth] = useState('all')
     const analytics = useMemo(() => buildClientAnalytics(projects, selectedMonth), [projects, selectedMonth])
+    const valueBands = [
+        {
+            key: 'above',
+            label: `Above GHS ${analytics.threshold.toLocaleString('en-GH')}`,
+            count: analytics.highValueProjects.length,
+            color: 'bg-emerald-500',
+            textColor: 'text-emerald-300'
+        },
+        {
+            key: 'below',
+            label: `Below GHS ${analytics.threshold.toLocaleString('en-GH')}`,
+            count: analytics.lowValueProjects.length,
+            color: 'bg-orange-500',
+            textColor: 'text-orange-300'
+        },
+        {
+            key: 'exact',
+            label: `Exactly GHS ${analytics.threshold.toLocaleString('en-GH')}`,
+            count: analytics.exactThresholdProjects.length,
+            color: 'bg-amber-400',
+            textColor: 'text-amber-300'
+        }
+    ]
+    const pricedProjectCount = valueBands.reduce((total, band) => total + band.count, 0)
 
     return (
-        <section id="client-analytics" className="bg-slate-900 border border-slate-850 p-6 space-y-5 rounded-3xl shadow-2xl">
+        <section id="client-analytics" className="scroll-mt-24 bg-slate-900 border border-slate-850 p-6 space-y-5 rounded-3xl shadow-2xl">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                 <div>
                     <h2 className="text-lg font-black text-white uppercase tracking-wide">Client Value &amp; Loyalty Analytics</h2>
@@ -152,6 +176,46 @@ function ClientAnalyticsSection({ projects }) {
                 ))}
             </div>
 
+            <div className="bg-slate-950 border border-slate-800 p-4 rounded-xl">
+                <div className="flex items-center justify-between gap-2 mb-3">
+                    <h3 className="text-xs font-black uppercase tracking-wide text-white">Project Value Distribution</h3>
+                    <span className="text-[10px] text-slate-500">{pricedProjectCount} priced projects</span>
+                </div>
+                {pricedProjectCount === 0 ? (
+                    <p className="text-xs text-slate-500 py-3 text-center">No priced projects in this period.</p>
+                ) : (
+                    <>
+                        <div
+                            role="img"
+                            aria-label={`Project values: ${valueBands.map((band) => `${band.label}: ${band.count}`).join(', ')}`}
+                            className="flex h-4 overflow-hidden rounded-full bg-slate-800"
+                        >
+                            {valueBands.filter((band) => band.count > 0).map((band) => (
+                                <div
+                                    key={band.key}
+                                    title={`${band.label}: ${band.count} projects`}
+                                    className={band.color}
+                                    style={{ width: `${(band.count / pricedProjectCount) * 100}%` }}
+                                />
+                            ))}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-4">
+                            {valueBands.map((band) => (
+                                <div key={band.key} className="flex items-center justify-between gap-2 text-[10px]">
+                                    <span className={`flex items-center gap-2 ${band.textColor}`}>
+                                        <span className={`h-2.5 w-2.5 rounded-full ${band.color}`} />
+                                        {band.label}
+                                    </span>
+                                    <span className="font-bold text-white">
+                                        {band.count} ({Math.round((band.count / pricedProjectCount) * 100)}%)
+                                    </span>
+                                </div>
+                            ))}
+                        </div>
+                    </>
+                )}
+            </div>
+
             {analytics.missingDateCount > 0 && (
                 <p className="text-[10px] text-amber-300">
                     {analytics.missingDateCount} contracted project(s) have no usable recorded date and are omitted from month filtering.
@@ -190,7 +254,13 @@ function ClientAnalyticsSection({ projects }) {
                     {analytics.repeatClients.length === 0 ? (
                         <p className="text-xs text-slate-500 py-5 text-center">No clients have 2+ contracted project records yet.</p>
                     ) : (
-                        <div className="max-h-80 overflow-auto">
+                        <div
+                            data-lenis-prevent="true"
+                            role="region"
+                            aria-label="Repeat clients list"
+                            tabIndex={0}
+                            className="max-h-80 overflow-y-auto overscroll-contain touch-pan-y focus:outline-none focus-visible:ring-2 focus-visible:ring-demargo-orange"
+                        >
                             <table className="w-full text-left text-xs">
                                 <thead className="sticky top-0 bg-slate-950 text-[10px] uppercase text-slate-500">
                                     <tr>
@@ -1938,6 +2008,12 @@ function AdminPanel() {
                         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                             <h2 className="font-extrabold text-white text-md uppercase tracking-wider">Project Records Directory</h2>
                             <div className="flex flex-wrap items-center gap-2">
+                                <a
+                                    href="#client-analytics"
+                                    className="px-3.5 py-2 border border-demargo-orange/50 text-demargo-orange hover:bg-slate-800 font-semibold text-xs transition rounded"
+                                >
+                                    View Client Analytics ↓
+                                </a>
                                 <button
                                     onClick={() => setShowExportModal(true)}
                                     className="px-3.5 py-2 border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-semibold text-xs transition flex items-center gap-1.5 dem-rounded-lg shadow-2xs"
