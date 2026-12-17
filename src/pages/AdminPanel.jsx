@@ -1999,8 +1999,6 @@ function AdminPanel() {
                     </div>
                 </div>
 
-                <ClientAnalyticsSection projects={projects} />
-
                 {/* Primary Workspace: Projects List and Project Details */}
                 <div className="grid lg:grid-cols-12 gap-8">
                     {/* Left Column: Projects Table (7 Cols) */}
@@ -3534,6 +3532,8 @@ function AdminPanel() {
                         })()}
                     </div>
                 </div>
+
+                <ClientAnalyticsSection projects={projects} />
             </div>
 
             {/* CREATE PROJECT MODAL */}
