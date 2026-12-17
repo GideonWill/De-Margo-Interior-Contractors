@@ -65,6 +65,18 @@
   color: inherit !important;
 }
 
+.admin-panel .client-analytics-jump:not(.allow-custom-colors) {
+  color: #111827 !important;
+  background-color: #ff7a00 !important;
+  border-color: #ff7a00 !important;
+}
+
+.admin-panel .client-analytics-jump:not(.allow-custom-colors):hover {
+  color: #111827 !important;
+  background-color: #e66e00 !important;
+  border-color: #e66e00 !important;
+}
+
 /* Bright Red Delete Buttons */
 .admin-panel .btn-delete-red,
 .admin-panel button.btn-delete-red {

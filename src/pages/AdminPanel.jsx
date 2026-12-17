@@ -2008,9 +2008,10 @@ function AdminPanel() {
                             <div className="flex flex-wrap items-center gap-2">
                                 <a
                                     href="#client-analytics"
-                                    className="px-3.5 py-2 border border-demargo-orange/50 text-demargo-orange hover:bg-slate-800 font-semibold text-xs transition rounded"
+                                    className="client-analytics-jump inline-flex items-center gap-1 px-3.5 py-2 border font-bold text-xs transition rounded"
                                 >
-                                    View Client Analytics ↓
+                                    <span>View Client Analytics</span>
+                                    <span aria-hidden="true">↓</span>
                                 </a>
                                 <button
                                     onClick={() => setShowExportModal(true)}
