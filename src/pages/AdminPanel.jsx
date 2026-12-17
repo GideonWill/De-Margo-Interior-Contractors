@@ -67,7 +67,13 @@ function AnalyticsProjectTable({ title, projects, tone, thresholdLabel }) {
             {projects.length === 0 ? (
                 <p className="text-xs text-slate-500 py-5 text-center">No qualifying projects in this period.</p>
             ) : (
-                <div className="max-h-80 overflow-auto">
+                <div
+                    data-lenis-prevent="true"
+                    role="region"
+                    aria-label="Repeat clients list"
+                    tabIndex={0}
+                    className="max-h-80 overflow-y-auto overscroll-contain touch-pan-y focus:outline-none focus-visible:ring-2 focus-visible:ring-demargo-orange"
+                >
                     <table className="w-full text-left text-xs">
                         <thead className="sticky top-0 bg-slate-950 text-[10px] uppercase text-slate-500">
                             <tr>
