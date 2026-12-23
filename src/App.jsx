@@ -9,6 +9,7 @@ import AdminPanel from './pages/AdminPanel'
 import ProjectPaymentsApprovals from './pages/ProjectPaymentsApprovals'
 import FabricCollection from './pages/FabricCollection'
 import NewsFeed from './pages/NewsFeed'
+import OrdersClosureNoticeModal from './components/OrdersClosureNoticeModal'
 
 function Seo({ title, description, image, type }) {
   const loc = window.location.pathname
@@ -2029,6 +2030,7 @@ function SplashScreen({ onComplete }) {
 
 export default function App() {
   const [showSplash, setShowSplash] = useState(true);
+  const [showClosureNotice, setShowClosureNotice] = useState(false);
 
   useEffect(() => {
     const lenis = new Lenis({
@@ -2062,9 +2064,13 @@ export default function App() {
   return (
     <Router>
       <ScrollToTop />
-      <AnimatePresence>
+      <AnimatePresence onExitComplete={() => setShowClosureNotice(true)}>
         {showSplash && <SplashScreen />}
       </AnimatePresence>
+      <OrdersClosureNoticeModal
+        open={showClosureNotice}
+        onClose={() => setShowClosureNotice(false)}
+      />
       <div className="min-h-screen bg-slate-50 text-gray-900 overflow-x-hidden pt-16">
         <Navbar />
         <AnimatedRoutes />
